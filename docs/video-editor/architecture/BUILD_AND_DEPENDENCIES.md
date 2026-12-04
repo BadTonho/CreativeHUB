@@ -1,5 +1,7 @@
 # Build and Dependencies
 
+[Português (pt-BR)](BUILD_AND_DEPENDENCIES.pt-BR.md) · English is authoritative if the versions differ.
+
 ## Functions catalog
 
 Functions card/icon painting is isolated in `function_palette_item_delegate`.
@@ -134,6 +136,13 @@ triplets are CI-only: local builds and `release.yml` keep the default triplets,
 so CI validates a Release dependency set equivalent to, but not byte-identical
 with, the release build. The first run after a manifest change rebuilds the
 dependencies and is slow; later runs reuse the cache.
+
+Both platforms generate the reference video fixtures with the FFmpeg
+command-line tool before testing; the Windows job installs it with Chocolatey
+when the runner image lacks it. Both exclude tests labelled `native-gpu`
+because hosted runners have no GPU. Run those locally on real hardware with
+`ctest --test-dir build -C Release -L native-gpu`; a successful CI run does not
+cover them.
 
 ## Qt version and platform baselines
 

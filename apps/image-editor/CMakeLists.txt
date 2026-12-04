@@ -306,7 +306,25 @@ if(WIN32)
         set(_creative_suite_has_debug_qt_imageformats ON)
     endif()
 
+    # vcpkg builds the plugins against separate codec DLLs, which windeployqt does
+    # not follow from a plugin. The official Qt plugins are self-contained, so
+    # nothing matches there.
+    file(GLOB _creative_suite_imageformat_runtime_dlls
+        "${QT_IMAGE_BIN_DIR}/jpeg*.dll"
+        "${QT_IMAGE_BIN_DIR}/libsharpyuv*.dll"
+        "${QT_IMAGE_BIN_DIR}/libwebp*.dll"
+        "${QT_IMAGE_BIN_DIR}/liblzma*.dll"
+        "${QT_IMAGE_BIN_DIR}/tiff*.dll")
+
     function(creative_suite_deploy_qt_imageformat_plugins target_name)
+        if(_creative_suite_imageformat_runtime_dlls)
+            add_custom_command(TARGET "${target_name}" POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    ${_creative_suite_imageformat_runtime_dlls}
+                    "$<TARGET_FILE_DIR:${target_name}>"
+                VERBATIM
+            )
+        endif()
         add_custom_command(TARGET "${target_name}" POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E make_directory
                 "$<TARGET_FILE_DIR:${target_name}>/imageformats"

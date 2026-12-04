@@ -496,7 +496,8 @@ set_tests_properties(creative-suite-image-editor-interactive PROPERTIES ENVIRONM
 if(WIN32)
     add_creative_suite_test(NAME creative-suite-image-editor-gpu-raster
         COMMAND creative-suite-image-editor-interactive-tests -o gpu-raster-test.txt,txt)
-    set_tests_properties(creative-suite-image-editor-gpu-raster PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    set_tests_properties(creative-suite-image-editor-gpu-raster PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=windows" LABELS "native-gpu")
     add_custom_command(TARGET creative-suite-image-editor-interactive-tests POST_BUILD
         COMMAND "${QT_TEST_DEPLOY_TOOL}" --no-translations --no-compiler-runtime --include-plugins qoffscreen "$<TARGET_FILE:creative-suite-image-editor-interactive-tests>" VERBATIM)
 endif()
@@ -505,7 +506,7 @@ if(WIN32)
     add_creative_suite_test(NAME creative-suite-image-editor-native-rendering-ui
         COMMAND creative-suite-image-editor-ui-tests --rendering-only)
     set_tests_properties(creative-suite-image-editor-native-rendering-ui PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=windows")
+        ENVIRONMENT "QT_QPA_PLATFORM=windows" LABELS "native-gpu")
 endif()
 
 if(COMMAND creative_suite_deploy_media_runtime)

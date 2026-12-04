@@ -122,9 +122,24 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel 4
 
+      # The runner image has no ffmpeg command-line tool; it only generates the fixtures.
+      - name: Generate test video fixtures on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --no-progress --yes
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install ffmpeg.' }
+          }
+          New-Item -ItemType Directory -Force prototypes/testdata | Out-Null
+          ffmpeg -y -v error -f lavfi -i testsrc=size=320x180:rate=30:duration=4 -f lavfi -i sine=frequency=440:sample_rate=48000:duration=4 -c:v ffv1 -c:a pcm_s16le prototypes/testdata/reference.mkv
+          if ($LASTEXITCODE -ne 0) { throw 'Could not generate the reference video.' }
+          Copy-Item prototypes/testdata/reference.mkv prototypes/testdata/reference-second.mkv
+
+      # Hosted runners have no GPU, so native-gpu acceptance stays a local check.
       - name: Test on Windows
         if: runner.os == 'Windows'
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release -LE native-gpu --output-on-failure
 
       - name: Test on Linux
         if: runner.os == 'Linux'
