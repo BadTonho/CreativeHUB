@@ -119,36 +119,6 @@ jobs:
           path: vcpkg-binary-cache
           key: vcpkg-v2-${{ runner.os }}-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_BASELINE }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/*.cmake') }}
 
-      # TEMPORARY: the Windows link reports unresolved avfilter, swresample and
-      # swscale symbols. Print what CMake passes to the linker and what the
-      # import libraries export. Remove once the cause is fixed.
-      - name: Diagnose FFmpeg linking on Windows
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          Write-Host '--- CMake cache'
-          Select-String -Path build/CMakeCache.txt -Pattern '^FFMPEG[A-Za-z_]*(LIBRARIES|LIBRARY_DIRS|LIBRARY)(_RELEASE|_DEBUG)?:' |
-            ForEach-Object { $_.Line -replace ';', "`n    " }
-          Write-Host '--- Linker inputs of one failing target'
-          $project = 'build/libs/media/tests/creative-suite-hardware-video-pipeline-tests.vcxproj'
-          Select-String -Path $project -Pattern '<AdditionalDependencies>|<AdditionalLibraryDirectories>' |
-            Select-Object -First 8 | ForEach-Object { $_.Line.Trim() -replace ';', "`n    " }
-          Write-Host '--- Installed import libraries and DLLs'
-          $root = "build/vcpkg_installed/$env:VCPKG_TRIPLET"
-          Get-ChildItem "$root/lib/*sw*.lib", "$root/lib/av*.lib", "$root/bin/*sw*.dll", "$root/bin/av*.dll" |
-            ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
-          Write-Host '--- Exported symbols'
-          $dumpbin = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' |
-            Select-Object -First 1
-          foreach ($name in 'avcodec', 'avfilter', 'swresample', 'swscale') {
-            $out = & $dumpbin /nologo /headers "$root/lib/$name.lib"
-            $symbols = @($out | Select-String -Pattern 'Symbol name\s*:')
-            $machines = @($out | Select-String -Pattern 'Machine\s*:' | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique)
-            Write-Host "$name.lib: $($symbols.Count) imported symbols; $($machines -join ', ')"
-            $symbols | Select-Object -First 3 | ForEach-Object { '    ' + $_.Line.Trim() }
-          }
-
       - name: Build
         run: cmake --build build --config Release --parallel 4
 

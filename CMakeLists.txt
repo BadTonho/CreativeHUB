@@ -8,6 +8,7 @@ endif()
 
 include(CTest)
 include("${PROJECT_SOURCE_DIR}/cmake/AddIsolatedTest.cmake")
+include("${PROJECT_SOURCE_DIR}/cmake/CreativeSuiteFindFFmpeg.cmake")
 
 if(BUILD_TESTING)
     add_executable(creative-suite-test-check-probe cmake/test_support/test_check_probe.cpp)
@@ -17,6 +18,14 @@ if(BUILD_TESTING)
         COMMAND "${CMAKE_COMMAND}"
             "-DPROBE_EXECUTABLE=$<TARGET_FILE:creative-suite-test-check-probe>"
             -P "${PROJECT_SOURCE_DIR}/cmake/test_support/verify_test_checks.cmake")
+endif()
+
+if(BUILD_TESTING)
+    add_test(NAME creative-suite-find-vcpkg-ffmpeg
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+            "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/find-ffmpeg-probe"
+            -P "${PROJECT_SOURCE_DIR}/cmake/test_support/verify_find_ffmpeg.cmake")
 endif()
 
 if(BUILD_TESTING AND MSVC)
