@@ -1191,6 +1191,52 @@ public:
         std::filesystem::remove_all(directory);
     }
 
+    // Hub "Open project": the Video Editor opens the .csp passed on its command line.
+    static void runStartupProjectOnly() {
+        QStandardPaths::setTestModeEnabled(true);
+        const auto directory = uniqueTestDirectory();
+        std::filesystem::create_directories(directory);
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                           QString::fromStdString((directory / "settings").string()));
+        QCoreApplication::setOrganizationName("CreativeSuiteTests");
+        QCoreApplication::setApplicationName("StartupProjectIntegration");
+        QSettings().clear();
+        settings::setProjectAutosaveEnabled(false);
+
+        const auto project_path = directory / "startup project.csp";
+        {
+            // A complete document as the editor writes it, with a recognizable zoom.
+            MainWindow producer;
+            auto document = producer.currentProjectDocument();
+            document.timeline_zoom = 3.0;
+            project::save(project_path, document);
+        }
+        {
+            MainWindow window;
+            window.openProjectOnStartup(project_path);
+            window.show();
+            QEventLoop loop;
+            QTimer poll;
+            QTimer timeout;
+            timeout.setSingleShot(true);
+            QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+                if (window.project_path_.has_value() && !window.project_load_pending_) loop.quit();
+            });
+            QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+            poll.start(5);
+            timeout.start(15000);
+            loop.exec();
+            std::error_code same_error;
+            require(window.project_path_.has_value() && !window.project_load_pending_ &&
+                        std::filesystem::equivalent(*window.project_path_, project_path, same_error) &&
+                        window.currentProjectDocument().timeline_zoom == 3.0 &&
+                        !window.project_dirty_,
+                    "The project passed on the command line was not opened at startup.");
+        }
+        std::filesystem::remove_all(directory);
+    }
+
     static void runLinkedImageOnly() {
         QStandardPaths::setTestModeEnabled(true);
         const auto directory = uniqueTestDirectory();
@@ -4733,6 +4779,15 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--audio-workspace-only") {
         try {
             MainWindowIntegrationTest::runAudioWorkspaceOnly();
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
+    if (argc == 2 && std::string(argv[1]) == "--startup-project-only") {
+        try {
+            MainWindowIntegrationTest::runStartupProjectOnly();
             return 0;
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';

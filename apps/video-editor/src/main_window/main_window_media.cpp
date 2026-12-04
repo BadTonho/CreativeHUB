@@ -1382,9 +1382,14 @@ bool MainWindow::launchLinkedImageEditor(
             QCoreApplication::applicationDirPath(),
             QCoreApplication::translate("MainWindow", "Image Editor executable (*)"));
         if (executable.isEmpty()) return false;
-        QSettings settings;
-        settings.setValue(QStringLiteral("applications/image_editor_executable"), executable);
-        settings.sync();
+        if (!creative_suite::app_locator::rememberApplicationExecutable(
+                QStringLiteral("image-editor"), executable)) {
+            logging::Logger::instance().log(
+                logging::Level::Warning, "image_editor_compatibility",
+                "remember_image_editor_executable",
+                "The chosen Image Editor executable could not be remembered.",
+                {{"executable", executable.toUtf8().toStdString()}});
+        }
     }
     auto linked_source = source_path;
     if (clip_id.has_value()) {
@@ -1531,9 +1536,14 @@ bool MainWindow::openMotionStudio(
             QCoreApplication::applicationDirPath(),
             QCoreApplication::translate("MainWindow", "Motion Studio executable (*)"));
         if (executable.isEmpty()) return false;
-        QSettings settings;
-        settings.setValue(QStringLiteral("applications/motion_editor_executable"), executable);
-        settings.sync();
+        if (!creative_suite::app_locator::rememberApplicationExecutable(
+                QStringLiteral("motion-editor"), executable)) {
+            logging::Logger::instance().log(
+                logging::Level::Warning, "motion_handoff",
+                "remember_motion_editor_executable",
+                "The chosen Motion Studio executable could not be remembered.",
+                {{"executable", executable.toUtf8().toStdString()}});
+        }
     }
 
     creative_suite::motion_handoff::Request request;

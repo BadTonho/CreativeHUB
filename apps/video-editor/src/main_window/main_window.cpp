@@ -116,7 +116,22 @@ MainWindow::MainWindow(QWidget* parent)
     if (initial_window_layout_pending_) {
         QTimer::singleShot(0, this, [this]() { applyInitialWindowLayout(); });
     }
-    QTimer::singleShot(0, this, [this]() { offerUnsavedProjectRecovery(); });
+    QTimer::singleShot(0, this, [this]() { runStartupProjectAction(); });
+}
+
+void MainWindow::openProjectOnStartup(const std::filesystem::path& project_path) {
+    startup_project_path_ = project_path;
+}
+
+void MainWindow::runStartupProjectAction() {
+    if (!startup_project_path_.has_value()) {
+        offerUnsavedProjectRecovery();
+        return;
+    }
+    // Unsaved-project snapshots stay on disk and are offered at the next plain startup.
+    const auto project_path = std::move(*startup_project_path_);
+    startup_project_path_.reset();
+    openProjectFile(project_path);
 }
 
 MainWindow::~MainWindow() {

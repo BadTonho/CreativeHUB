@@ -98,6 +98,10 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
+    // Opens a .csp project passed on the command line (for example by the Hub) once the event loop
+    // starts, instead of offering unsaved-project recovery. Call before the event loop runs.
+    void openProjectOnStartup(const std::filesystem::path& project_path);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
@@ -262,6 +266,8 @@ private:
     void newProject();
     void showProjectSettingsDialog();
     void openProject();
+    void openProjectFile(const std::filesystem::path& selected_project);
+    void runStartupProjectAction();
     void saveProject();
     void saveProjectAs();
     [[nodiscard]] bool openProjectPath(
@@ -541,6 +547,7 @@ private:
     std::vector<LinkedMotionWatchTarget> linked_motion_watch_targets_;
     std::filesystem::path active_project_source_path_;
     bool project_load_pending_ = false;
+    std::optional<std::filesystem::path> startup_project_path_;
     QProgressDialog* project_load_progress_ = nullptr;
     std::shared_ptr<std::atomic_bool> project_load_cancel_;
     std::function<void(bool)> project_open_completion_;

@@ -236,6 +236,8 @@ interop acceptance remain pending. This prototype does not expose a UI control.
 
 | Behavior | Automated verification |
 | --- | --- |
+| A `.csp` passed as the positional launch argument (Hub **Open project**) opens at startup instead of the unsaved-project recovery offer; `--renderer <value>` is not mistaken for a project | `tests/application/main_window_integration_test.cpp --startup-project-only` (`creative-suite-main-editor-startup-project`) and `app-locator-test`; wiring in `apps/video-editor/src/main.cpp`. Native Hub-to-editor launch is in the [Hub development launch checklist](../../hub/validation/REGRESSION_TESTING.md#manual-development-launch-checklist). |
+| Executables chosen in **Locate Image Editor** / **Locate Motion Studio** are remembered suite-wide; installed editors are found without asking | `app-locator-test`; native check is step 8 of the [Hub Windows checklist](../../hub/validation/REGRESSION_TESTING.md#manual-windows-checklist) |
 | Startup loads the per-app selected downloaded/bundled Qt catalog before the editor window; General Settings persists System language, English, or pt-BR for next launch | `tests/ui/translation_catalog_test.cpp` (`creative-suite-main-editor-translation-catalog`), `tests/settings/settings_dialog_test.cpp` (`creative-suite-main-editor-settings-dialog`), and `creative-suite-translations`; startup integration is in `apps/video-editor/src/main.cpp`, with bundled resource in `resources/translations.qrc`. |
 | Visible Edit, Fusion, Render, Settings, dialogs, menus, tooltips, queue states, and accessible labels use pt-BR | `languages/video-editor/pt_BR.ts` / `.qm`; the build compares the tracked `.qm` to its `.ts`. Native visual review of Edit, Fusion, Render, dialogs and tooltips remains **pending**; follow [translation acceptance](../../TRANSLATIONS_AND_LANGUAGE_PACKS.md#regression-and-acceptance). |
 | Radius/alpha/padding/border reference, executor and cancellation | `creative-suite-effects` |
@@ -249,7 +251,7 @@ checks. Windows automation does not establish macOS/Linux or driver acceptance.
 
 [Shape-mask interchange](../../COMPOSITION_INTERCHANGE.md) adds editable shared
 Rectangle/Ellipse masks on sources, effects and Transform. Coverage and scalar
-curve slicing are shared; the mask delivery introduced Motion v8; Gaussian Blur now advances CSP to v31.
+curve slicing are shared; the mask delivery introduced Motion v8 and CSP v31 (current writers are listed in [Cross-Application Compatibility](../../CROSS_APPLICATION_COMPATIBILITY.md#current-document-versions).
 Automated coverage: `creative-suite-mask-interchange`, shared composition/
 OpenGL, native Motion preview/export/history/persistence, and Hub backup gates.
 Native UI and platform acceptance remain separately pending.

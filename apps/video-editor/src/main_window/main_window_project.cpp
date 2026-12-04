@@ -648,11 +648,13 @@ void MainWindow::openProject() {
         QString(),
         QCoreApplication::translate("MainWindow", "Creative Suite Project (*.csp);;All Files (*)"));
     if (selected_file.isEmpty()) return;
+    openProjectFile(QFileInfo(selected_file).filesystemFilePath());
+}
 
+void MainWindow::openProjectFile(const std::filesystem::path& selected_project) {
     if (!confirmProjectChange()) return;
 
-    const auto selected_project_path = normalizedPath(
-        QFileInfo(selected_file).filesystemFilePath());
+    const auto selected_project_path = normalizedPath(selected_project);
     std::filesystem::path source_path = selected_project_path;
     if (settings::projectAutosaveEnabled()) {
         const auto snapshots = project_controller_.recoverableSnapshotsForProject(

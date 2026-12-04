@@ -3,6 +3,7 @@
 
 #include "logging/logger.h"
 #include "settings/renderer_startup.h"
+#include <creative_suite/app_locator/app_locator.h>
 #include <creative_suite/translations/language_preference.h>
 #include <creative_suite/translations/translation_runtime.h>
 #ifdef Q_OS_WIN
@@ -10,6 +11,7 @@
 #endif
 
 #include <QApplication>
+#include <QFileInfo>
 #include <QIcon>
 #include <QSurfaceFormat>
 
@@ -90,6 +92,13 @@ int main(int argc, char* argv[]) {
         const auto renderer = settings::initializeRenderer();
         if (!renderer.proceed) return 0;
         MainWindow window;
+        // The Hub passes the project to open as the only positional argument.
+        const auto positional = creative_suite::app_locator::positionalArguments(
+            QCoreApplication::arguments(), {QStringLiteral("--renderer")});
+        if (!positional.isEmpty()) {
+            window.openProjectOnStartup(
+                QFileInfo(positional.front()).filesystemAbsoluteFilePath());
+        }
 #ifdef Q_OS_WIN
         creative_suite::updater::UpdateCenter updater(
             &window,

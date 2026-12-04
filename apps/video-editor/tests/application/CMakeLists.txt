@@ -38,6 +38,14 @@ set_tests_properties(creative-suite-main-editor-audio-workspace PROPERTIES
 )
 
 add_creative_suite_test(
+    NAME creative-suite-main-editor-startup-project
+    COMMAND creative-suite-main-editor-main-window-tests --startup-project-only
+)
+set_tests_properties(creative-suite-main-editor-startup-project PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CREATIVE_SUITE_DISABLE_AUDIO_OUTPUT=1;CREATIVE_SUITE_DISABLE_GPU_PREVIEW=1"
+)
+
+add_creative_suite_test(
     NAME creative-suite-main-editor-main-window
     COMMAND creative-suite-main-editor-main-window-tests
         "${PROJECT_SOURCE_DIR}/prototypes/testdata/reference.mkv"
