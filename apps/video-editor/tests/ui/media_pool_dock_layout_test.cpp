@@ -594,7 +594,13 @@ void verifyEffectsPreviewSideLayout() {
                 std::cerr << "Effects side-layout reopened_effects_width=" << reopened_effects_width
                           << " persisted_side_width=" << persisted_side_width
                           << " reopened_initial_target=" << reopened_initial_target
-                          << " reopened_width=" << reopened.width() << "\n";
+                          << " reopened_width=" << reopened.width()
+                          << " custom_side_width=" << custom_side_width
+                          << " toolbox=" << reopened_docks.toolbox->width()
+                          << " effects=" << reopened_docks.effects->width()
+                          << " reopened_height=" << reopened.height()
+                          << " platform=" << QGuiApplication::platformName().toStdString()
+                          << "\n";
             }
             require(reopened_effects_width > reopened_initial_target + 20 &&
                         persisted_side_width > reopened_initial_target + 20,

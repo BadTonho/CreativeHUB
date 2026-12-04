@@ -5,6 +5,7 @@
 #include "curves_editor.h"
 #include <QAction>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTest>
@@ -61,6 +62,19 @@ bool testCurvesUi(const QString& root) {
         QTest::mousePress(graph,Qt::LeftButton,Qt::NoModifier,graphPoint(127,127));
         QTest::mouseMove(graph,graphPoint(150,80));
         QTest::mouseRelease(graph,Qt::LeftButton,Qt::NoModifier,graphPoint(150,80));
+        if(graph->value.points[1].input!=150 || graph->value.points[1].output!=80) {
+            std::cerr << "Curves drag diagnostics: platform="
+                      << QGuiApplication::platformName().toStdString()
+                      << " graph=" << graph->width() << 'x' << graph->height()
+                      << " visible=" << graph->isVisible()
+                      << " visible_rect_height=" << graph->visibleRegion().boundingRect().height()
+                      << " press=" << graphPoint(127,127).x() << ',' << graphPoint(127,127).y()
+                      << " target=" << graphPoint(150,80).x() << ',' << graphPoint(150,80).y()
+                      << " selected=" << graph->selected << " points=";
+            for(const auto& point:graph->value.points)
+                std::cerr << '(' << point.input << ',' << point.output << ')';
+            std::cerr << '\n';
+        }
         require(graph->value.points[1].input==150 && graph->value.points[1].output==80,
             "Drag control point");
         undo->trigger();require(graph->value.points[1].input==127 &&

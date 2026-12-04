@@ -393,7 +393,8 @@ public:
                     window.timeline_dock_->isHidden() &&
                     window.effects_list_->isEnabled() &&
                     window.effects_list_->visibleEffectCount() == 5 &&
-                    color_upper_splitter->handle(2)->isVisible() &&
+                    color_upper_splitter->count() == 2 &&
+                    color_upper_splitter->handle(1)->isVisible() &&
                     effects_panel_position.x() >= node_panel_position.x() +
                         color_node_panel->width() &&
                     color_effects_panel->height() ==

@@ -603,7 +603,12 @@ int main(int argc, char** argv) {
     }
     verifySharedBlur();
     using namespace creative_suite::effects;
-    require(builtInEffects().size() == 5, "The built-in visual effect catalog is incomplete.");
+    require(builtInEffects().size() == 9, "The built-in visual effect catalog is incomplete.");
+    for (const auto* id : {"video.grayscale", "video.brightness", "video.contrast",
+             "video.saturation", "video.primary_grade", "video.color_blur",
+             "video.color_key", "video.input_sizing", "video.color_slice"}) {
+        require(findDefinition(id) != nullptr, "A built-in visual effect is missing.");
+    }
     auto original = frame();
     const auto neutral = std::vector<EffectInstance>{
         makeDefaultInstance("video.brightness"),

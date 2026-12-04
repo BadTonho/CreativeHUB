@@ -251,6 +251,19 @@ int main(int argc, char** argv) {
                 "Power Window tracking must present nonmodal progress.");
             QTest::keyClick(tracking_progress, Qt::Key_Escape);
             application.processEvents();
+            if (!track_cancel->load()) {
+                const auto* focus = QApplication::focusWidget();
+                const auto* active = QApplication::activeWindow();
+                std::fprintf(stderr,
+                    "Tracking cancel diagnostics: platform=%s dialog_visible=%d "
+                    "dialog_active=%d dialog_canceled=%d focus=%s active_window=%s\n",
+                    qPrintable(QGuiApplication::platformName()),
+                    int(tracking_progress->isVisible()),
+                    int(tracking_progress->isActiveWindow()),
+                    int(tracking_progress->wasCanceled()),
+                    focus ? focus->metaObject()->className() : "none",
+                    active ? active->metaObject()->className() : "none");
+            }
             require(track_cancel->load(),
                 "Canceling Power Window progress must signal worker cancellation.");
             track_direction = 0;
