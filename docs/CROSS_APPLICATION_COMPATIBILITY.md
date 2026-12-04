@@ -1,17 +1,79 @@
 # Cross-Application Compatibility Proposal
 
+## Current document versions
+
+| Document | Current writer version | Hub backups accept | Source of truth |
+| --- | --- | --- | --- |
+| Video Editor `.csp` | 45 | 1–45, rejecting 46 | `current_format_version` in `apps/video-editor/src/project/project_document.h` |
+| Image Editor `.cimg` | 31 | 1–31, rejecting 32 | `kCurrentDocumentVersion` in `apps/image-editor/src/core/document/image_document_store.h` |
+| Motion Studio `.motion` | 18 | 1–18, rejecting 19 | `current_format_version` in `apps/motion-editor/src/persistence/motion_document_store.h` |
+
+The Hub limits are `kMaxBackup*Version` in
+`apps/hub/src/model/project_backup_paths.h`; `hub-backup-format-test` checks
+them against each editor's writer. The feature sections below are historical:
+each records the versions that were current when that feature was delivered,
+not the current writers. Use this table for current limits.
+
 Static Gaussian Blur transfers as an ordered editable effect in `.cscomp` v3.
-Its CPU implementation and existing GPU operation are shared; native Motion
-stays v8 and CSP advances to v31. See [contract](COMPOSITION_INTERCHANGE.md).
+Its CPU implementation and existing GPU operation are shared. When it was
+delivered, native Motion stayed at v8 and CSP advanced to v31. See
+[contract](COMPOSITION_INTERCHANGE.md).
 
 [Shape-mask interchange](COMPOSITION_INTERCHANGE.md) adds editable shared
 Rectangle/Ellipse masks on sources, effects and Transform. Coverage and scalar
-curve slicing are shared; the mask delivery introduced Motion v8; Gaussian Blur now advances CSP to v31.
+curve slicing are shared; the mask delivery introduced Motion v8 and CSP v31.
 Automated coverage: `creative-suite-mask-interchange`, shared composition/
 OpenGL, native Motion preview/export/history/persistence, and Hub backup gates.
 Native UI and platform acceptance remain separately pending.
 
-Editable Fusion/Motion interchange is documented in [Composition interchange](COMPOSITION_INTERCHANGE.md). CSP v31 and Motion v8 carry portable presentation metadata and editable shape masks; linked Motion publication remains a separate workflow.
+Editable Fusion/Motion interchange is documented in [Composition interchange](COMPOSITION_INTERCHANGE.md). CSP v31 and Motion v8 introduced portable presentation metadata and editable shape masks; linked Motion publication remains a separate workflow.
+
+## Hub project launch
+
+The Hub opens a project by starting the owning editor with the project path as
+the only positional argument: `<editor executable> <absolute project path>`.
+Each editor opens that file at startup:
+
+- Video Editor: a `.csp`, through the same path as **Open Project** (including
+  saved-project recovery snapshots). The unsaved-project recovery offer is
+  skipped for that launch; its snapshots stay on disk for the next plain start.
+- Image Editor: a `.cimg` as an editable document; any other file is opened as
+  an image. A positional file is ignored in linked mode (`--linked-*`).
+- Motion Studio: a `.motion`, through the same path as **Open Composition**.
+  A positional file is ignored when `--motion-handoff-request` is present.
+
+Option values (`--renderer <value>`, `--motion-handoff-request <path>`) are not
+positional. `creative_suite::app_locator::positionalArguments` implements this
+rule for the Video Editor and Motion Studio; the Image Editor uses
+`QCommandLineParser`. Coverage: `app-locator-test` (argument rule) and
+`creative-suite-main-editor-startup-project` (Video Editor startup open). The
+Hub still reports success when the process starts; an editor that cannot open
+the file reports and logs the error itself.
+
+## Locating another suite application
+
+The Video Editor and Motion Studio find the Image Editor and Motion Studio with
+`creative_suite::app_locator::findApplicationExecutable`, in this order:
+
+1. a path the user chose earlier, first in the calling editor's own settings
+   (legacy), then in the suite-wide INI namespace `CreativeSuite/Applications`
+   (`applications/<id>_executable`). New choices are written to the suite-wide
+   namespace, so every editor reuses them. A remembered path is used only while
+   it is a regular file;
+2. the calling application's directory, the installed layout
+   `../<display name>` (for example `../Image Editor`, matching
+   `{localappdata}\Programs\Tonho Studios\<display name>` on Windows), then the
+   development trees `../<id>/<Configuration>` and `../../<id>/<Configuration>`;
+3. on Windows, the installer registration
+   `HKCU\Software\Tonho Studios\Creative Suite\Installations\<id>`
+   (`InstallPath` joined with `Executable`; a name containing a path separator
+   is rejected);
+4. `PATH`.
+
+Only when all of these fail does the editor ask the user to locate the
+executable. Coverage: `app-locator-test`, including the installed layout, the
+shared remembered path, and a private test registry key on Windows. Native
+installed-layout acceptance on macOS and Linux remains pending.
 
 ## Named Background compositions
 
@@ -256,6 +318,20 @@ previews are outside this first integration step.
   exporting to a temporary file, validates the completed output, then replaces
   the last valid render atomically. Cancellation or failure leaves the prior
   render intact and marks publication pending.
+- A linked publication always renders the last saved revision (canvas, frame
+  rate, layers, and masks as saved), never the in-memory document. This holds
+  for Save, for **Export Video** while the composition is linked, and for a
+  publication queued while another export was running. A composition that has
+  never been saved (for example one restored from recovery) is not published
+  until it is saved.
+- Pending publication is persisted as the marker file `<published render>.pending`
+  beside the render. Motion Studio writes it when a publication is requested and
+  removes it only after a publication succeeds with no further publication
+  queued. When the Video Editor reopens an existing linked composition, Motion
+  Studio publishes the saved revision again if the marker exists, the render is
+  missing, or a linked Image Editor publication is newer than the render. The
+  Video Editor does not read the marker; it keeps showing the last valid render
+  until a new one is published.
 - The Video Editor watches linked renders, decodes updates in the background,
   refreshes only linked items or clips, and invalidates affected preview/cache
   state. It rejects responses for a replaced project. A missing render falls
@@ -265,8 +341,13 @@ previews are outside this first integration step.
 - Motion Studio **Save As** creates an independent composition copy and removes
   its link to the original Video Editor item. Neither source media nor the
   original `.csp` link is rewritten by Motion Studio.
-- Unsaved changes are not transmitted. Only a successful Save followed by a
-  successful export updates the linked render.
+- Unsaved changes are not transmitted. The linked render changes only when a
+  publication of the saved revision succeeds: after Save, **Export Video**, a
+  linked Image Editor publication, or a resumed pending publication.
+- Coverage: `creative-suite-motion-editor-handoff` opens a handoff request for an
+  existing composition, resumes a pending publication, propagates a linked image
+  change, keeps unsaved edits out of a publication, publishes on Save, and leaves
+  an up-to-date render unchanged on reopen.
 
 ### Motion Studio image-layer workflow
 
@@ -286,6 +367,12 @@ previews are outside this first integration step.
 - Motion Studio polls the published PNG metadata and decodes changes
   asynchronously. A successful saved publication refreshes only its layer and
   invalidates the preview. Unsaved Image Editor changes are not streamed.
+- When the composition is linked to the Video Editor, a successfully decoded
+  Image Editor publication also republishes the Motion render from the saved
+  composition, so Image → Motion → Video edits reach the Video Editor's preview
+  and export. Several layers changed in one poll produce one publication. If
+  Motion Studio is closed when the Image Editor publishes, the next handoff open
+  detects the newer image and republishes.
   Decode failures retain the last valid frame; if no valid published frame is
   available, Motion Studio falls back to `source.png`, then the original source
   when available, and reports a missing link when neither can be read.

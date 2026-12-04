@@ -221,9 +221,10 @@ packaged runtime deployment and native UI validation remain pending.
 | Activity and notification center, event logging, read state tracking, atomic JSON persistence, and preserving in-memory data after malformed JSON | `apps/hub/tests/test_activity_manager.cpp` (`hub-activity-manager-test`) | Click notification bell in Hub header bar; verify unread badge, categorized event list, "Marcar lidas", and "Limpar": **covered**. |
 | Backup identity, unique creation, atomic snapshot/settings persistence, persisted source paths, legacy compatibility, and origin labels | `apps/hub/tests/test_backup_manager.cpp`, `test_backups_page.cpp` (`hub-backup-manager-test`, `hub-backups-page-test`), registered in `apps/hub/tests/CMakeLists.txt` | Automated coverage present for same-named projects, repeated creation, restart, malformed records, source labels, and unknown legacy origins. Native folder-opening and new label presentation remain **pending**; follow [BACKUPS.md](../BACKUPS.md). |
 | Snapshot relative references, supported document versions, and relocation for restoration | `apps/hub/tests/test_backup_manager.cpp` and `test_backup_formats.cpp` (`hub-backup-manager-test`, `hub-backup-format-test`), registered in `apps/hub/tests/CMakeLists.txt`; real Image/Video/Motion persistence producers and consumers | Automated coverage present. Native UI restoration checks and macOS/Linux execution remain **pending**; see [BACKUPS.md](../BACKUPS.md) for the contract and manual steps. |
-| Shared executable lookup used by the editors (saved override, own folder, `build/apps` siblings, PATH) | `libs/app-locator/tests/app_locator_test.cpp` (`app-locator-test`) | Automated coverage present; native editor-to-editor launch remains manual. |
+| Shared executable lookup used by the editors (own and suite-wide saved override, own folder, installed `../<display name>` layout, `build/apps` siblings, Windows installation registration, PATH) and the positional project-argument rule | `libs/app-locator/tests/app_locator_test.cpp` (`app-locator-test`); the registration case uses a private `HKCU\Software\CreativeSuiteTest` key that the test removes | Automated coverage present; native editor-to-editor launch from installed applications remains manual (step 8 of the Windows checklist). |
 | Hub backup version limits equal each editor's current writer version | `static_assert`s in `apps/hub/tests/test_backup_formats.cpp` (`hub-backup-format-test`), active whenever the editors are built | A format bump without updating `project_backup_paths.h` fails to compile the test. |
 | Application discovery, sibling configuration directories, bundle paths, fallbacks, and installation-path priority | `apps/hub/tests/test_app_launcher.cpp` (`hub-launcher-test`, `hub-launcher-build-layout-test`), registered in `apps/hub/tests/CMakeLists.txt`; the integration test uses the enabled editors' actual CMake outputs | Automated coverage present. Native launch and project-open checks for each editor are documented below and remain **pending**, as do Debug and macOS/Linux execution. |
+| Hub **Open project** opens the file in the editor (consumer side of the `<executable> <project path>` launch contract) | `app-locator-test` (positional-argument rule shared by the Video Editor and Motion Studio); `creative-suite-main-editor-startup-project` (Video Editor opens the `.csp` passed at startup) | Image Editor and Motion Studio startup wiring is in their `main.cpp` and reuses the tested **Open** paths; step 3 of the development launch checklist covers all three editors natively and remains **pending**. |
 
 ## Cache cleanup verification on 2026-10-11
 
@@ -390,6 +391,12 @@ Windows build, installer versions, selected install paths, steps, and outcome.
    clears the pending startup check so the prompt does not repeat.
 7. Update the Hub itself and verify that editor versions and installation
    directories remain unchanged.
+8. With the editors installed in their default folders, use **Edit in Image
+   Editor** and **Edit in Motion Studio** from the Video Editor, and **Edit Image
+   in Image Editor** from Motion Studio. Confirm no **Locate** dialog appears.
+   Repeat with one editor installed in a custom folder (found through the
+   installation registration). Choose an executable manually once in one editor
+   and confirm the other editor reuses it.
 
 **Current result:** Inno Setup 6.7.3 compiled all four installers. The manual
 install, update, cancellation, rollback, and Hub restoration checklist remains
