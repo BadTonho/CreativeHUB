@@ -11,6 +11,7 @@
 #include <QSurfaceFormat>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QFileInfo>
 #include <QIcon>
 #include <QMessageBox>
 #include <QPushButton>
@@ -53,6 +54,10 @@ int main(int argc, char* argv[]) {
     parser.addOption(linked_source);
     parser.addOption(linked_document);
     parser.addOption(publish_output);
+    parser.addPositionalArgument(
+        QStringLiteral("file"),
+        QCoreApplication::translate("ImageEditorUI", "Image Editor document (.cimg) or image to open."),
+        QStringLiteral("[file]"));
     parser.process(application);
 
     const bool linked_mode = parser.isSet(linked_source) ||
@@ -92,6 +97,17 @@ int main(int argc, char* argv[]) {
             parser.value(linked_document),
             parser.value(publish_output))) {
         return 2;
+    }
+    // The Hub passes the document to open as the only positional argument. Linked mode owns its
+    // document, so a positional file is ignored there. Open failures are reported by the window.
+    const QStringList positional = parser.positionalArguments();
+    if (!linked_mode && !positional.isEmpty()) {
+        const QFileInfo file(positional.front());
+        const QString path = file.absoluteFilePath();
+        if (file.suffix().compare(QStringLiteral("cimg"), Qt::CaseInsensitive) == 0)
+            static_cast<void>(window.openDocumentPath(path));
+        else
+            static_cast<void>(window.openImagePath(path));
     }
     window.show();
 #ifdef Q_OS_WIN

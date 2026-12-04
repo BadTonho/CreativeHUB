@@ -2826,6 +2826,11 @@ Executável: %2</translation>
         <translation>Caminho PNG publicado após salvar o documento vinculado.</translation>
     </message>
     <message>
+        <location filename="../../apps/image-editor/src/app/main.cpp" line="57"/>
+        <source>Image Editor document (.cimg) or image to open.</source>
+        <translation>Documento do Image Editor (.cimg) ou imagem a abrir.</translation>
+    </message>
+    <message>
         <location filename="../../apps/image-editor/src/app/main.cpp" line="68"/>
         <source>Image Editor launch error</source>
         <translation>Erro ao iniciar o Image Editor</translation>
