@@ -6,6 +6,7 @@
 #include <creative_suite/updater/update_service.h>
 #endif
 
+#include <creative_suite/app_locator/app_locator.h>
 #include <creative_suite/diagnostics/logger.h>
 
 #include <QApplication>
@@ -56,6 +57,13 @@ int main(int argc, char* argv[])
     if (handoff_option >= 0 && handoff_option + 1 < arguments.size()) {
         const auto request_path = QFileInfo(arguments.at(handoff_option + 1)).filesystemFilePath();
         window.openHandoffRequest(request_path);
+    } else {
+        // The Hub passes the composition to open as the only positional argument.
+        const auto positional = creative_suite::app_locator::positionalArguments(
+            arguments, {QStringLiteral("--motion-handoff-request")});
+        if (!positional.isEmpty())
+            window.openCompositionOnStartup(
+                QFileInfo(positional.front()).filesystemAbsoluteFilePath());
     }
 #ifdef Q_OS_WIN
     creative_suite::updater::markApplicationStartupHealthy(QStringLiteral("motion-editor"));

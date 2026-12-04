@@ -1658,6 +1658,16 @@ Este é um ambiente inicial de trabalho para a suíte criativa de código aberto
         <translation>Publicando a composição salva do Motion...</translation>
     </message>
     <message>
+        <location filename="../../apps/motion-editor/src/ui/main_window/main_window_jobs.cpp" line="57"/>
+        <source>Save the composition to publish it to the Video Editor.</source>
+        <translation>Salve a composição para publicá-la no Video Editor.</translation>
+    </message>
+    <message>
+        <location filename="../../apps/motion-editor/src/ui/main_window/main_window_documents.cpp" line="866"/>
+        <source>The linked render is out of date; publishing the saved composition...</source>
+        <translation>A renderização vinculada está desatualizada; publicando a composição salva...</translation>
+    </message>
+    <message>
         <location filename="../../apps/motion-editor/src/ui/main_window/main_window_jobs.cpp" line="148"/>
         <source>Motion render published. The Video Editor will refresh the linked item.</source>
         <translation>Render do Motion publicado. O Video Editor atualizará o item vinculado.</translation>

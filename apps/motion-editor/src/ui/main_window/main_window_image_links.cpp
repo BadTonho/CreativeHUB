@@ -206,9 +206,14 @@ void MainWindow::editSelectedLayerImage()
             QCoreApplication::applicationDirPath(),
             MotionUiTranslation::tr("Image Editor executable (*)"));
         if (executable.isEmpty()) return;
-        QSettings settings;
-        settings.setValue(QStringLiteral("applications/image_editor_executable"), executable);
-        settings.sync();
+        if (!creative_suite::app_locator::rememberApplicationExecutable(
+                QStringLiteral("image-editor"), executable)) {
+            creative_suite::diagnostics::Logger::instance().log(
+                creative_suite::diagnostics::Level::Warning,
+                "image_editor_compatibility", "remember_image_editor_executable",
+                "The chosen Image Editor executable could not be remembered.",
+                {{"executable", executable.toUtf8().toStdString()}});
+        }
     }
 
     const QStringList arguments{
@@ -274,7 +279,7 @@ void MainWindow::refreshLinkedImagePublications()
         if (existing->second == signature) continue;
         existing->second = signature;
         if (signature.first >= 0) {
-            decodeLinkedImageFrame(layer.id, link.published_output_path, true);
+            decodeLinkedImageFrame(layer.id, link.published_output_path, true, true);
         } else if (!linked_image_frames_.contains(layer.id)) {
             const QFileInfo snapshot(pathForDisplay(link.source_snapshot_path));
             const auto fallback = snapshot.isFile()
@@ -290,14 +295,16 @@ void MainWindow::refreshLinkedImagePublications()
 
 void MainWindow::decodeLinkedImageFrame(model::LayerId id,
                                         const std::filesystem::path& path,
-                                        bool published_output)
+                                        bool published_output,
+                                        bool changed_publication)
 {
     const auto generation = linked_image_generation_;
     const auto request = ++linked_image_decode_requests_[id];
     const QPointer<MainWindow> owner(this);
     const auto encoded_path = pathForDisplay(path);
     QThreadPool::globalInstance()->start(QRunnable::create(
-        [owner, id, path, encoded_path, published_output, generation, request] {
+        [owner, id, path, encoded_path, published_output, changed_publication, generation,
+         request] {
             QImageReader reader(encoded_path);
             reader.setAutoTransform(true);
             reader.setDecideFormatFromContent(true);
@@ -306,7 +313,8 @@ void MainWindow::decodeLinkedImageFrame(model::LayerId id,
             const QString error = reader.errorString();
             if (owner.isNull()) return;
             QMetaObject::invokeMethod(owner, [owner, id, path, published_output,
-                                               generation, request, frame, error] {
+                                               changed_publication, generation, request,
+                                               frame, error] {
                 if (owner.isNull() || generation != owner->linked_image_generation_ ||
                     owner->linked_image_decode_requests_[id] != request) return;
                 if (frame == nullptr) {
@@ -352,6 +360,9 @@ void MainWindow::decodeLinkedImageFrame(model::LayerId id,
                 }
                 owner->linked_image_frames_[id] = frame;
                 owner->requestPreview();
+                // The Video Editor shows Motion's published render, not this preview: propagate
+                // an Image Editor publication by republishing the saved composition.
+                if (changed_publication && published_output) owner->scheduleLinkedRepublication();
             }, Qt::QueuedConnection);
         }));
 }

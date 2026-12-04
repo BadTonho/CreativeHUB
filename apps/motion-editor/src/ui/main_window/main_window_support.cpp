@@ -22,4 +22,12 @@ QString pathForDisplay(const std::filesystem::path& path)
                              static_cast<qsizetype>(encoded.size()));
 }
 
+std::filesystem::path linkedPublicationMarkerPath(
+    const std::filesystem::path& published_output_path)
+{
+    auto marker = published_output_path;
+    marker += ".pending";
+    return marker;
+}
+
 } // namespace motion::ui::detail

@@ -24,6 +24,7 @@
 #include <QOffscreenSurface>
 #include <QPointer>
 #include <QProgressDialog>
+#include <QSaveFile>
 #include <QStatusBar>
 #include <QStandardPaths>
 #include <QTimer>
@@ -49,16 +50,25 @@ void MainWindow::startVideoExport()
     finishPendingContentEdit();
     if (!document_ || !media_pool_ || export_worker_ || audio_keyframe_worker_) return;
 
+    // A linked publication transmits only the last saved revision, never unsaved in-memory edits,
+    // whether it was started by Save, by a linked-image refresh, or by Export Video.
+    const bool linked_publication = linked_handoff_.has_value();
+    if (linked_publication && !saved_data_.has_value()) {
+        statusBar()->showMessage(MotionUiTranslation::tr(
+            "Save the composition to publish it to the Video Editor."), 7000);
+        return;
+    }
     std::optional<MotionExportSettings> export_settings;
-    if (linked_handoff_.has_value()) {
+    if (linked_publication) {
         const auto& handoff = *linked_handoff_;
+        const auto& saved = saved_data_->composition;
         export_settings = MotionExportSettings{
             detail::pathFromQString(handoff.published_output_path),
             handoff.container.toUtf8().toStdString(),
             handoff.codec.toUtf8().toStdString(),
-            document_->canvasSize().width,
-            document_->canvasSize().height,
-            document_->frameRate(),
+            saved.canvas_size.width,
+            saved.canvas_size.height,
+            saved.frame_rate,
             handoff.bitrate_mbps};
     } else {
         MotionVideoExportDialog dialog(document_->canvasSize(), document_->frameRate(), this);
@@ -66,7 +76,10 @@ void MainWindow::startVideoExport()
         export_settings = dialog.exportSettings();
     }
     if (!export_settings.has_value()) return;
-    if (linked_handoff_.has_value()) linked_publication_pending_ = false;
+    if (linked_publication) {
+        linked_publication_pending_ = false;
+        setLinkedPublicationMarker(true);
+    }
 
     const bool gpu_composition_enabled = motion::settings::gpuCompositionEnabled();
     gpu_export_surface_.reset();
@@ -76,10 +89,18 @@ void MainWindow::startVideoExport()
     }
 
     MotionExportSnapshot snapshot;
-    snapshot.canvas_size = document_->canvasSize();
-    snapshot.frame_rate = document_->frameRate();
-    snapshot.layers = document_->layers();
-    snapshot.masks = document_->masks();
+    if (linked_publication) {
+        const auto& saved = *saved_data_;
+        snapshot.canvas_size = saved.composition.canvas_size;
+        snapshot.frame_rate = saved.composition.frame_rate;
+        snapshot.layers = saved.layers;
+        snapshot.masks = saved.masks;
+    } else {
+        snapshot.canvas_size = document_->canvasSize();
+        snapshot.frame_rate = document_->frameRate();
+        snapshot.layers = document_->layers();
+        snapshot.masks = document_->masks();
+    }
     for (const auto& layer : snapshot.layers) {
         if (layer.kind == model::LayerKind::Image) {
             const auto linked = linked_image_frames_.find(layer.id);
@@ -215,9 +236,68 @@ void MainWindow::startLinkedPublication()
 {
     if (!linked_handoff_.has_value()) return;
     linked_publication_pending_ = true;
+    setLinkedPublicationMarker(true);
     statusBar()->showMessage(
         MotionUiTranslation::tr("Publishing the saved Motion composition..."), 5000);
     startVideoExport();
+}
+
+void MainWindow::scheduleLinkedRepublication()
+{
+    if (!linked_handoff_.has_value() || linked_republication_scheduled_) return;
+    linked_republication_scheduled_ = true;
+    QTimer::singleShot(0, this, [this] {
+        linked_republication_scheduled_ = false;
+        if (!linked_handoff_.has_value() || !document_path_.has_value()) return;
+        startLinkedPublication();
+    });
+}
+
+void MainWindow::setLinkedPublicationMarker(bool pending)
+{
+    if (!linked_handoff_.has_value()) return;
+    const auto marker = detail::linkedPublicationMarkerPath(
+        detail::pathFromQString(linked_handoff_->published_output_path));
+    if (!pending) {
+        std::error_code error;
+        std::filesystem::remove(marker, error);
+        if (error) {
+            creative_suite::diagnostics::Logger::instance().log(
+                creative_suite::diagnostics::Level::Warning,
+                "motion_handoff", "clear_pending_publication", error.message(),
+                {{"path", pathForLog(marker)}});
+        }
+        return;
+    }
+    QSaveFile file(detail::pathForDisplay(marker));
+    const QByteArray contents = QByteArray::number(
+        static_cast<qlonglong>(document_revision_)) + '\n';
+    if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() ||
+        !file.commit()) {
+        creative_suite::diagnostics::Logger::instance().log(
+            creative_suite::diagnostics::Level::Warning,
+            "motion_handoff", "record_pending_publication",
+            file.errorString().toUtf8().toStdString(), {{"path", pathForLog(marker)}});
+    }
+}
+
+bool MainWindow::linkedPublicationIsStale() const
+{
+    if (!linked_handoff_.has_value()) return false;
+    const auto render = detail::pathFromQString(linked_handoff_->published_output_path);
+    std::error_code error;
+    if (std::filesystem::exists(detail::linkedPublicationMarkerPath(render), error)) return true;
+    const auto render_time = std::filesystem::last_write_time(render, error);
+    if (error) return true;
+    if (!document_) return false;
+    for (const auto& layer : document_->layers()) {
+        if (layer.kind != model::LayerKind::Image || !layer.linked_image.has_value()) continue;
+        std::error_code image_error;
+        const auto image_time = std::filesystem::last_write_time(
+            layer.linked_image->published_output_path, image_error);
+        if (!image_error && image_time > render_time) return true;
+    }
+    return false;
 }
 void MainWindow::finishExport(MotionExportResult result)
 {
@@ -235,6 +315,8 @@ void MainWindow::finishExport(MotionExportResult result)
     const bool video_export = result.kind == MotionExportKind::Video;
     const bool linked_video_export = video_export && linked_handoff_.has_value();
     const bool publish_again = linked_video_export && linked_publication_pending_;
+    if (linked_video_export && result.succeeded && !publish_again)
+        setLinkedPublicationMarker(false);
     if (result.succeeded) {
         const auto output_path = pathForLog(result.output_path);
         statusBar()->showMessage(linked_video_export
@@ -381,6 +463,9 @@ void MainWindow::finishAudioKeyframeGeneration(AudioKeyframeGenerationResult res
         audio_keyframe_progress_ = nullptr;
     }
     updateDocumentState();
+    // A publication requested while the analysis ran could not start; run it now.
+    if (linked_publication_pending_ && linked_handoff_.has_value() && !export_worker_)
+        QTimer::singleShot(0, this, [this] { startLinkedPublication(); });
 
     if (result.cancelled) {
         statusBar()->showMessage(MotionUiTranslation::tr("Audio keyframe generation canceled."), 5000);

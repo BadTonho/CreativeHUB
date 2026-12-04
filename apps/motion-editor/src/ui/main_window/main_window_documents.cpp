@@ -189,8 +189,17 @@ void MainWindow::openComposition()
     dialog.setNameFilters({MotionUiTranslation::tr("Motion Studio documents (*.motion)"),
                            MotionUiTranslation::tr("All files (*)")});
     if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return;
+    static_cast<void>(openCompositionPath(pathFromQString(dialog.selectedFiles().front())));
+}
 
-    const auto path = pathFromQString(dialog.selectedFiles().front());
+void MainWindow::openCompositionOnStartup(const std::filesystem::path& document_path)
+{
+    startup_open_requested_ = true;
+    if (!openCompositionPath(document_path)) startup_open_requested_ = false;
+}
+
+bool MainWindow::openCompositionPath(const std::filesystem::path& path)
+{
     try {
         const auto recoverable = recovery_store_.recoverableSnapshotsForProject(path);
         if (!recoverable.empty()) {
@@ -198,24 +207,25 @@ void MainWindow::openComposition()
                 recoverable, QFileInfo(pathForDisplay(path)).fileName());
             if (selected.has_value()) {
                 restoreRecoverySnapshot(*selected);
-                return;
+                return true;
             }
         }
         auto project = persistence::MotionDocumentStore::load(path);
         stageOpenProject(path, std::move(project));
+        return true;
     } catch (const persistence::MotionDocumentError& error) {
         reportDocumentError("open_document", path, error,
                             static_cast<int>(error.code()),
                             error.systemError().value_or(-1));
-        return;
     } catch (const std::exception& error) {
         reportDocumentError("open_document", path, error);
     }
+    return false;
 }
 
 void MainWindow::openHandoffRequest(const std::filesystem::path& request_path)
 {
-    startup_handoff_requested_ = true;
+    startup_open_requested_ = true;
     QFile file(detail::pathForDisplay(request_path));
     if (!file.open(QIODevice::ReadOnly)) {
         creative_suite::diagnostics::Logger::instance().log(
@@ -224,7 +234,7 @@ void MainWindow::openHandoffRequest(const std::filesystem::path& request_path)
             {{"path", pathForLog(request_path)}});
         QMessageBox::warning(this, MotionUiTranslation::tr("Motion Handoff"),
             MotionUiTranslation::tr("The Video Editor handoff request could not be read."));
-        startup_handoff_requested_ = false;
+        startup_open_requested_ = false;
         return;
     }
     QJsonParseError parse_error;
@@ -244,7 +254,7 @@ void MainWindow::openHandoffRequest(const std::filesystem::path& request_path)
             {{"path", pathForLog(request_path)}});
         QMessageBox::warning(this, MotionUiTranslation::tr("Motion Handoff"),
             MotionUiTranslation::tr("The Video Editor handoff request is invalid."));
-        startup_handoff_requested_ = false;
+        startup_open_requested_ = false;
         return;
     }
 
@@ -276,14 +286,14 @@ void MainWindow::openHandoffRequest(const std::filesystem::path& request_path)
     } catch (const persistence::MotionDocumentError& error) {
         pending_linked_handoff_.reset();
         pending_handoff_needs_initial_layer_ = false;
-        startup_handoff_requested_ = false;
+        startup_open_requested_ = false;
         reportDocumentError("open_handoff_document", motion_path, error,
                             static_cast<int>(error.code()),
                             error.systemError().value_or(-1));
     } catch (const std::exception& error) {
         pending_linked_handoff_.reset();
         pending_handoff_needs_initial_layer_ = false;
-        startup_handoff_requested_ = false;
+        startup_open_requested_ = false;
         reportDocumentError("open_handoff_document", motion_path, error);
     }
 }
@@ -710,7 +720,7 @@ void MainWindow::finishOpen(std::uint64_t generation,
     };
     if (result.cancelled) {
         clear_matching_pending_handoff();
-        startup_handoff_requested_ = false;
+        startup_open_requested_ = false;
         return;
     }
 
@@ -782,7 +792,7 @@ void MainWindow::finishOpen(std::uint64_t generation,
 
         if (!confirmReplaceDocument()) {
             clear_matching_pending_handoff();
-            startup_handoff_requested_ = false;
+            startup_open_requested_ = false;
             return;
         }
         const bool opening_linked_handoff = pending_handoff_matches_path();
@@ -839,7 +849,7 @@ void MainWindow::finishOpen(std::uint64_t generation,
         }
         if (recovered && !document_path_.has_value() && !recovery_snapshot_path.empty())
             recovered_untitled_snapshot_path_ = recovery_snapshot_path;
-        startup_handoff_requested_ = false;
+        startup_open_requested_ = false;
         if (recovered && !recovery_snapshot_path.empty()) {
             last_autosaved_data_ = projectData();
         }
@@ -847,10 +857,19 @@ void MainWindow::finishOpen(std::uint64_t generation,
             ? MotionUiTranslation::tr("Composition opened.")
             : MotionUiTranslation::tr("Composition opened; %1 media item(s) are offline.")
                   .arg(offline_count), 7000);
+        // Reopening an existing linked composition resumes a publication that was left pending
+        // (failed, cancelled, or interrupted by closing) or that a linked image made stale.
+        const bool resumed_linked_handoff = opening_linked_handoff &&
+            !handoff_needs_initial_layer_ && !recovered;
         if (handoff_needs_initial_layer_) finishLinkedHandoffInitialization();
+        if (resumed_linked_handoff && linkedPublicationIsStale()) {
+            statusBar()->showMessage(MotionUiTranslation::tr(
+                "The linked render is out of date; publishing the saved composition..."), 7000);
+            QTimer::singleShot(0, this, [this] { startLinkedPublication(); });
+        }
     } catch (const std::exception& error) {
         clear_matching_pending_handoff();
-        startup_handoff_requested_ = false;
+        startup_open_requested_ = false;
         reportDocumentError("open_document", path, error);
     }
 }

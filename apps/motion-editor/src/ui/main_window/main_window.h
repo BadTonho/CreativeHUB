@@ -71,10 +71,15 @@ public:
     [[nodiscard]] const model::CompositionDocument* compositionDocument() const noexcept;
     [[nodiscard]] MediaPoolWidget* mediaPoolWidget() const noexcept;
     void openHandoffRequest(const std::filesystem::path& request_path);
+    // Opens a .motion document passed on the command line (for example by the Hub). Offers saved
+    // recovery snapshots for it like Open Composition, and suppresses the untitled-recovery offer.
+    void openCompositionOnStartup(const std::filesystem::path& document_path);
 
 private:
     void createNewComposition();
     void openComposition();
+    // Returns true when the document (or a chosen recovery snapshot) was staged for opening.
+    bool openCompositionPath(const std::filesystem::path& path);
     void stageOpenProject(std::filesystem::path target_path,
                           model::MotionProjectData project,
                           bool recovered = false,
@@ -90,6 +95,12 @@ private:
     void startVideoExport();
     void startPngSequenceExport();
     void startLinkedPublication();
+    // Republishes the saved composition after a linked image changed, coalescing several layers.
+    void scheduleLinkedRepublication();
+    // True when the published render is missing, a publication was left pending (persisted
+    // marker), or a linked image publication is newer than the render.
+    [[nodiscard]] bool linkedPublicationIsStale() const;
+    void setLinkedPublicationMarker(bool pending);
     void finishLinkedHandoffInitialization();
     void finishExport(MotionExportResult result);
     void generateKeyframesFromAudio();
@@ -144,7 +155,8 @@ private:
     void refreshLinkedImagePublications();
     void decodeLinkedImageFrame(model::LayerId id,
                                 const std::filesystem::path& path,
-                                bool published_output);
+                                bool published_output,
+                                bool changed_publication = false);
     void syncTransformInspector();
     void changeSelectedLayerTrackMatte(qulonglong source,int mode);
     void changeSelectedLayerBlendMode(int mode);
@@ -287,8 +299,13 @@ private:
     bool handoff_needs_initial_layer_ = false;
     std::optional<creative_suite::motion_handoff::Request> pending_linked_handoff_;
     bool pending_handoff_needs_initial_layer_ = false;
-    bool startup_handoff_requested_ = false;
+    // Set while a startup handoff or command-line document is opening, so the untitled-recovery
+    // offer does not compete with it.
+    bool startup_open_requested_ = false;
+    // A linked publication was requested but has not started yet (an export or analysis was
+    // running). The persisted counterpart is the "<published render>.pending" marker file.
     bool linked_publication_pending_ = false;
+    bool linked_republication_scheduled_ = false;
     std::int64_t document_revision_ = 0;
     std::optional<model::MotionProjectData> saved_data_;
     std::optional<model::MotionProjectData> last_autosaved_data_;
