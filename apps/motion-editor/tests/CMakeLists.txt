@@ -397,6 +397,12 @@ if(WIN32)
     endif()
     get_filename_component(QT_MOTION_TEST_BIN_DIR "${QT_MOTION_TEST_CORE_DLL}" DIRECTORY)
     find_program(QT_MOTION_TEST_DEPLOY_TOOL windeployqt HINTS "${QT_MOTION_TEST_BIN_DIR}" REQUIRED)
+    # The official Qt installer needs --qtpaths here; vcpkg has no bin/qtpaths.exe
+    # and its windeployqt locates Qt on its own.
+    set(QT_MOTION_TEST_QTPATHS_ARGS)
+    if(EXISTS "${QT_MOTION_TEST_BIN_DIR}/qtpaths.exe")
+        set(QT_MOTION_TEST_QTPATHS_ARGS --qtpaths "${QT_MOTION_TEST_BIN_DIR}/qtpaths.exe")
+    endif()
 
     foreach(TEST_TARGET IN ITEMS
             creative-suite-motion-editor-bezier-tests
@@ -423,7 +429,7 @@ if(WIN32)
             creative-suite-motion-editor-ui-tests)
         add_custom_command(TARGET ${TEST_TARGET} POST_BUILD
             COMMAND "${QT_MOTION_TEST_DEPLOY_TOOL}"
-                --qtpaths "${QT_MOTION_TEST_BIN_DIR}/qtpaths.exe"
+                ${QT_MOTION_TEST_QTPATHS_ARGS}
                 --no-translations
                 --no-compiler-runtime
                 --include-plugins qoffscreen

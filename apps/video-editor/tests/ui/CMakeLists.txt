@@ -101,7 +101,7 @@ if(WIN32)
             "${QT_GUI_DLL}"
             "${QT_WIDGETS_DLL}"
             "$<TARGET_FILE_DIR:creative-suite-main-editor-media-browser-list-widget-tests>"
-        COMMAND "${QT_DEPLOY_TOOL}"
+        COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/cmake/run_locked_deploy.cmake" -- "${QT_DEPLOY_TOOL}"
             --no-translations
             --no-compiler-runtime
             "$<TARGET_FILE:creative-suite-main-editor-media-browser-list-widget-tests>"
@@ -165,7 +165,7 @@ if(WIN32)
             "${QT_GUI_DLL}"
             "${QT_WIDGETS_DLL}"
             "$<TARGET_FILE_DIR:creative-suite-main-editor-media-browser-bin-tree-tests>"
-        COMMAND "${QT_DEPLOY_TOOL}"
+        COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/cmake/run_locked_deploy.cmake" -- "${QT_DEPLOY_TOOL}"
             --no-translations
             --no-compiler-runtime
             "$<TARGET_FILE:creative-suite-main-editor-media-browser-bin-tree-tests>"
@@ -244,7 +244,7 @@ if(WIN32)
             "${QT_OPENGL_DLL}"
             "${QT_OPENGL_WIDGETS_DLL}"
             "$<TARGET_FILE_DIR:creative-suite-main-editor-preview-tests>"
-        COMMAND "${QT_DEPLOY_TOOL}"
+        COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/cmake/run_locked_deploy.cmake" -- "${QT_DEPLOY_TOOL}"
             --no-translations
             --no-compiler-runtime
             "$<TARGET_FILE:creative-suite-main-editor-preview-tests>"

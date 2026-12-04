@@ -280,10 +280,16 @@ if(WIN32)
     endif()
     get_filename_component(QT_MOTION_BIN_DIR "${QT_MOTION_CORE_DLL}" DIRECTORY)
     find_program(QT_MOTION_DEPLOY_TOOL windeployqt HINTS "${QT_MOTION_BIN_DIR}" REQUIRED)
+    # The official Qt installer needs --qtpaths here; vcpkg has no bin/qtpaths.exe
+    # and its windeployqt locates Qt on its own.
+    set(QT_MOTION_QTPATHS_ARGS)
+    if(EXISTS "${QT_MOTION_BIN_DIR}/qtpaths.exe")
+        set(QT_MOTION_QTPATHS_ARGS --qtpaths "${QT_MOTION_BIN_DIR}/qtpaths.exe")
+    endif()
 
     add_custom_command(TARGET creative-suite-motion-editor POST_BUILD
         COMMAND "${QT_MOTION_DEPLOY_TOOL}"
-            --qtpaths "${QT_MOTION_BIN_DIR}/qtpaths.exe"
+            ${QT_MOTION_QTPATHS_ARGS}
             --no-translations
             --no-compiler-runtime
             "$<TARGET_FILE:creative-suite-motion-editor>"

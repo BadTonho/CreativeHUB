@@ -91,7 +91,7 @@ function(deploy_qt_test_runtime target_name)
         find_program(QT_DEPLOY_TOOL windeployqt HINTS "${QT_BIN_DIR}" REQUIRED)
 
         add_custom_command(TARGET ${target_name} POST_BUILD
-            COMMAND "${QT_DEPLOY_TOOL}"
+            COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/cmake/run_locked_deploy.cmake" -- "${QT_DEPLOY_TOOL}"
                 --no-translations
                 --no-compiler-runtime
                 "$<TARGET_FILE:${target_name}>"

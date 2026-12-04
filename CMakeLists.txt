@@ -26,6 +26,11 @@ if(BUILD_TESTING)
             "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
             "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/find-ffmpeg-probe"
             -P "${PROJECT_SOURCE_DIR}/cmake/test_support/verify_find_ffmpeg.cmake")
+    add_test(NAME creative-suite-locked-deploy
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+            "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/locked-deploy-probe"
+            -P "${PROJECT_SOURCE_DIR}/cmake/test_support/verify_locked_deploy.cmake")
 endif()
 
 if(BUILD_TESTING AND MSVC)

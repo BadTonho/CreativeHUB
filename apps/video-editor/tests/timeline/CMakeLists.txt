@@ -188,7 +188,7 @@ if(WIN32)
             "${QT_GUI_DLL}"
             "${QT_WIDGETS_DLL}"
             "$<TARGET_FILE_DIR:creative-suite-main-editor-timeline-widget-tests>"
-        COMMAND "${QT_DEPLOY_TOOL}"
+        COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/cmake/run_locked_deploy.cmake" -- "${QT_DEPLOY_TOOL}"
             --no-translations
             --no-compiler-runtime
             "$<TARGET_FILE:creative-suite-main-editor-timeline-widget-tests>"
