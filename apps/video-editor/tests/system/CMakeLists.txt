@@ -113,7 +113,7 @@ if(WIN32)
             --no-compiler-runtime
             "$<TARGET_FILE:creative-suite-main-editor-system-memory-details-tests>"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${QT_BIN_DIR}/../plugins/platforms/$<IF:$<CONFIG:Debug>,qoffscreend.dll,qoffscreen.dll>"
+            "${VIDEO_EDITOR_QT_PLATFORMS_DIR}/$<IF:$<CONFIG:Debug>,qoffscreend.dll,qoffscreen.dll>"
             "$<TARGET_FILE_DIR:creative-suite-main-editor-system-memory-details-tests>/platforms"
         VERBATIM
     )

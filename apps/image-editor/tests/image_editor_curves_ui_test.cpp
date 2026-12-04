@@ -56,8 +56,10 @@ bool testCurvesUi(const QString& root) {
         add->click();
         require(graph->value.points.size()==3 && input->value()==127,"Add midpoint");
         const auto graphPoint=[&](int x,int y){
-            return QPoint(12+int((graph->width()-25)*x/255.0),
-                graph->height()-13-int((graph->height()-25)*y/255.0));
+            // Round, not truncate: truncation can map back to the previous value
+            // at some graph widths.
+            return QPoint(12+qRound((graph->width()-25)*x/255.0),
+                graph->height()-13-qRound((graph->height()-25)*y/255.0));
         };
         QTest::mousePress(graph,Qt::LeftButton,Qt::NoModifier,graphPoint(127,127));
         QTest::mouseMove(graph,graphPoint(150,80));

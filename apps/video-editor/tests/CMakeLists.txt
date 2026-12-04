@@ -66,6 +66,21 @@ function(copy_ffmpeg_test_runtime target_name)
     endif()
 endfunction()
 
+# The official Qt installer keeps plugins in <prefix>/plugins; vcpkg keeps them in
+# <prefix>/Qt6/plugins. Tests need the offscreen platform plugin from either one.
+if(WIN32)
+    find_package(Qt6 CONFIG REQUIRED COMPONENTS Core)
+    get_target_property(_qt_core_dll Qt6::Core IMPORTED_LOCATION_RELEASE)
+    if(NOT _qt_core_dll)
+        get_target_property(_qt_core_dll Qt6::Core IMPORTED_LOCATION)
+    endif()
+    get_filename_component(_qt_bin_dir "${_qt_core_dll}" DIRECTORY)
+    set(VIDEO_EDITOR_QT_PLATFORMS_DIR "${_qt_bin_dir}/../Qt6/plugins/platforms")
+    if(NOT IS_DIRECTORY "${VIDEO_EDITOR_QT_PLATFORMS_DIR}")
+        set(VIDEO_EDITOR_QT_PLATFORMS_DIR "${_qt_bin_dir}/../plugins/platforms")
+    endif()
+endif()
+
 function(deploy_qt_test_runtime target_name)
     if(WIN32)
         get_target_property(QT_CORE_DLL Qt6::Core IMPORTED_LOCATION_RELEASE)
@@ -83,7 +98,7 @@ function(deploy_qt_test_runtime target_name)
             COMMAND "${CMAKE_COMMAND}" -E make_directory
                 "$<TARGET_FILE_DIR:${target_name}>/platforms"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${QT_BIN_DIR}/../plugins/platforms/$<IF:$<CONFIG:Debug>,qoffscreend.dll,qoffscreen.dll>"
+                "${VIDEO_EDITOR_QT_PLATFORMS_DIR}/$<IF:$<CONFIG:Debug>,qoffscreend.dll,qoffscreen.dll>"
                 "$<TARGET_FILE_DIR:${target_name}>/platforms"
             VERBATIM
         )
