@@ -744,9 +744,31 @@ int main(int argc, char** argv) {
             renamed_value = name;
         });
         workspace.setRemoveStillHandler([&](const QString& id) { removed_id = id; });
-        for (int i = 1; i <= 19; ++i)
-            require(workspace.findChild<QPushButton*>(QStringLiteral("colorToolButton%1").arg(i)),
-                    "Color tool bar must expose its 19 buttons.");
+        std::vector<QImage> rendered_tool_icons;
+        for (int i = 1; i <= 19; ++i) {
+            auto* button = workspace.findChild<QPushButton*>(QStringLiteral("colorToolButton%1").arg(i));
+            require(button, "Color tool bar must expose its 19 buttons.");
+            require(!button->icon().isNull(), "Each Color tool button must have an icon.");
+            require(button->iconSize() == QSize(20, 20), "Each Color tool button must use a 20x20 icon size.");
+            require(!button->toolTip().isEmpty() && !button->accessibleName().isEmpty(),
+                    "Each Color tool button must expose a tooltip and accessible name.");
+            const QImage off_img = button->icon().pixmap(QSize(20, 20), QIcon::Normal, QIcon::Off).toImage();
+            const QImage on_img = button->icon().pixmap(QSize(20, 20), QIcon::Normal, QIcon::On).toImage();
+            auto has_visible_pixels = [](const QImage& img) {
+                for (int y = 0; y < img.height(); ++y) {
+                    for (int x = 0; x < img.width(); ++x) {
+                        if (qAlpha(img.pixel(x, y)) > 0) return true;
+                    }
+                }
+                return false;
+            };
+            require(has_visible_pixels(off_img) && has_visible_pixels(on_img),
+                    "Each Color tool icon must render visible pixels for both Off and On states.");
+            for (const auto& previous : rendered_tool_icons) {
+                require(previous != off_img, "Each Color tool button must render a distinct icon.");
+            }
+            rendered_tool_icons.push_back(off_img);
+        }
         require(!workspace.findChild<QPushButton*>("colorToolButton20"),
                 "Color tool bar must contain exactly 19 buttons.");
         for (const char* dock_name : {"colorMotionEffectsDock", "colorSizingDock", "colorKeyframesDock"}) {

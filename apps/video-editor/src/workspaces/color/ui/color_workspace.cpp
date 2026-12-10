@@ -4,6 +4,7 @@
 #include "workspaces/color/ui/blur_page.h"
 #include "workspaces/color/ui/camera_raw_page.h"
 #include "workspaces/color/ui/color_timeline_view.h"
+#include "workspaces/color/ui/color_tool_icons.h"
 #include "workspaces/color/ui/chroma_warp_page.h"
 #include "workspaces/color/ui/color_match_page.h"
 #include "workspaces/color/ui/color_slice_page.h"
@@ -1661,11 +1662,44 @@ ColorWorkspace::ColorWorkspace(QWidget* parent) : QWidget(parent) {
         // Pages other than the first are built when their button is first
         // clicked, so opening Color does not construct every page of every dock.
         auto lazy_pages = std::make_shared<std::map<int, std::function<QWidget*()>>>();
+        const struct ToolButtonSpec {
+            ColorToolIcon icon;
+            const char* label;
+        } tool_specs[19] = {
+            {ColorToolIcon::CameraRaw, "Camera Raw"},
+            {ColorToolIcon::ColorMatch, "Color Match"},
+            {ColorToolIcon::PrimariesBars, "Primaries - Color Bars"},
+            {ColorToolIcon::HdrWheels, "HDR Color Wheels"},
+            {ColorToolIcon::RgbMixer, "RGB Mixer"},
+            {ColorToolIcon::MotionEffects, "Motion Effects"},
+            {ColorToolIcon::Curves, "Curves - Custom"},
+            {ColorToolIcon::ColorSlice, "Color Slice"},
+            {ColorToolIcon::ChromaWarp, "Chroma Warp"},
+            {ColorToolIcon::Qualifier, "Qualifier"},
+            {ColorToolIcon::Window, "Window"},
+            {ColorToolIcon::Tracker, "Tracker"},
+            {ColorToolIcon::SmartMask, "Smart Mask"},
+            {ColorToolIcon::Blur, "Blur"},
+            {ColorToolIcon::Key, "Key"},
+            {ColorToolIcon::InputSizing, "Input Sizing"},
+            {ColorToolIcon::Keyframes, "Keyframes"},
+            {ColorToolIcon::Scopes, "Scopes"},
+            {ColorToolIcon::Info, "Info"},
+        };
         for (int i = 0; i < entry.button_count; ++i) {
             auto* button = new QPushButton(content);
-            button->setObjectName(QStringLiteral("colorToolButton%1").arg(++tool_index));
+            const int current_tool_index = ++tool_index;
+            button->setObjectName(QStringLiteral("colorToolButton%1").arg(current_tool_index));
             button->setFixedSize(40, 32);
             button->setFocusPolicy(Qt::NoFocus);
+            if (current_tool_index >= 1 && current_tool_index <= 19) {
+                const auto& spec = tool_specs[current_tool_index - 1];
+                const QString label = QCoreApplication::translate("ColorWorkspace", spec.label);
+                button->setIcon(colorToolIcon(spec.icon));
+                button->setIconSize(QSize(20, 20));
+                button->setToolTip(label);
+                button->setAccessibleName(label);
+            }
             button_row->addWidget(button);
             if (has_pages) {
                 button->setCheckable(true);
