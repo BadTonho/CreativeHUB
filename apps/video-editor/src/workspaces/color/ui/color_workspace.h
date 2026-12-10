@@ -40,12 +40,15 @@ class ColorMatchPage;
 class ColorSlicePage;
 class CurvesPage;
 class HdrWheelsPage;
+class InfoPage;
 class InputSizingPage;
 class KeyPage;
+class KeyframesPage;
 class MotionEffectsPage;
 class PrimariesBarsPage;
 class QualifierPage;
 class RgbMixerPage;
+class ScopesPage;
 class TrackerPage;
 class WindowPage;
 
@@ -61,6 +64,11 @@ public:
         qint64 timeline_start_frame = 0;
         qint64 duration_frames = 0;
         int track_number = 1;  // 1-based video track (V1, V2, ...)
+        QString file_name;
+        QString reel_name;
+        int source_width = 0;
+        int source_height = 0;
+        QString codec;
     };
     struct StillItem {
         QString id;
@@ -91,6 +99,7 @@ public:
     void setGradeEditBatchHandlers(std::function<void()> started,
         std::function<void()> finished);
     void setPlaybackHandler(std::function<void(playback::PlaybackCommand)> handler);
+    void setSeekFrameHandler(std::function<void(qint64)> handler);
     void setScopeFrameRequestHandler(std::function<void(quint64, qint64, quint64,
         quint64)> handler);
     void setColorInputFrameRequestHandler(std::function<void(quint64,
@@ -235,6 +244,7 @@ private:
     std::function<void()> grade_edit_started_handler_;
     std::function<void()> grade_edit_finished_handler_;
     std::function<void(playback::PlaybackCommand)> playback_handler_;
+    std::function<void(qint64)> seek_frame_handler_;
     std::function<void(quint64, qint64, quint64, quint64)> scope_frame_request_handler_;
     std::function<void(quint64, timeline::ClipId, color::NodeId, qint64,
         quint64, quint64, quint64, color::Graph)> color_input_frame_request_handler_;
@@ -282,10 +292,14 @@ private:
 
     void syncSizingDockPages();
     void syncMotionDockPages();
+    void syncKeyframesDockPages();
     void applyAutoBalance();
     void upsertEffectNode(const creative_suite::effects::EffectInstance& effect);
     std::optional<color::NodeId> ensureCurvesNode(color::Graph& graph);
     std::optional<color::NodeId> targetWindowNode() const;
+
+    std::vector<ClipItem> clips_data_;
+    QImage latest_scope_plot_;
 
     QPointer<CameraRawPage> camera_raw_page_;
     QPointer<ColorMatchPage> color_match_page_;
@@ -293,6 +307,10 @@ private:
     QPointer<HdrWheelsPage> hdr_wheels_page_;
     QPointer<RgbMixerPage> rgb_mixer_page_;
     QPointer<MotionEffectsPage> motion_effects_page_;
+
+    QPointer<KeyframesPage> keyframes_page_;
+    QPointer<ScopesPage> scopes_page_;
+    QPointer<InfoPage> info_page_;
 
     QPointer<CurvesPage> curves_page_;
     QPointer<ColorSlicePage> color_slice_page_;

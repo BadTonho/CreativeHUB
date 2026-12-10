@@ -778,6 +778,16 @@ void MainWindow::createWorkspace() {
                 playback_controller_->isPlaying()) command = playback::PlaybackCommand::Pause;
             sendPlaybackCommand(command);
         });
+        color_workspace_->setSeekFrameHandler([this](qint64 timeline_frame) {
+            if (!active_timeline_clip_id_) return;
+            const auto location = timeline_model_.locateClip(*active_timeline_clip_id_);
+            if (!location.has_value()) return;
+            const auto& clip = timeline_model_.tracks()[location->track_index].clips[location->clip_index];
+            const auto local_frame = std::clamp<std::int64_t>(
+                timeline_frame - clip.timeline_start_frame,
+                0, std::max<std::int64_t>(0, clip.timeline_duration_frames - 1));
+            activateTimelineClipAt(location->track_index, location->clip_index, local_frame, false);
+        });
         color_workspace_->setGradeEditBatchHandlers(
             [this] {
                 if (!color_grade_edit_batch_id_.has_value())
@@ -998,11 +1008,18 @@ void MainWindow::refreshColorSelection() {
             if (name.isEmpty()) name = QString::fromStdString(clip.source_path.filename().string());
             if (name.isEmpty()) name = QCoreApplication::translate("MainWindow", "Generated clip");
             QImage thumbnail;
+            QString file_name = QString::fromStdString(clip.source_path.filename().string());
+            int source_width = 0;
+            int source_height = 0;
+            QString codec;
             const auto media = std::find_if(media_items_.begin(), media_items_.end(),
                 [&clip](const ImportedMedia& item) {
                     return normalizedPath(item.metadata.source_path) == normalizedPath(clip.source_path);
                 });
             if (media != media_items_.end()) {
+                source_width = media->metadata.width;
+                source_height = media->metadata.height;
+                codec = QString::fromStdString(media->metadata.video_codec);
                 const auto& frame = media->first_frame;
                 if (frame.width > 0 && frame.height > 0 && frame.stride >= frame.width * 4 &&
                     frame.rgba_pixels.size() >= static_cast<std::size_t>(frame.stride) * frame.height) {
@@ -1011,11 +1028,13 @@ void MainWindow::refreshColorSelection() {
                             112, 63, Qt::KeepAspectRatio, Qt::FastTransformation);
                 }
             }
+            const int track_num = std::max(1, video_track_numbers[track_index]);
             ordered.push_back({clip.timeline_start_frame, track_index,
                 {clip.clip_id, std::move(name), std::move(thumbnail),
                     clip.color_grade_versions, clip.timeline_start_frame,
-                    clip.timeline_duration_frames,
-                    std::max(1, video_track_numbers[track_index])}});
+                    clip.timeline_duration_frames, track_num,
+                    std::move(file_name), QStringLiteral("V%1").arg(track_num),
+                    source_width, source_height, std::move(codec)}});
         }
     }
     std::sort(ordered.begin(), ordered.end(), [](const OrderedClip& a, const OrderedClip& b) {

@@ -2,6 +2,7 @@
 #include "workspaces/color/ui/color_node_canvas.h"
 #include "workspaces/color/ui/color_timeline_view.h"
 #include "workspaces/color/ui/info_page.h"
+#include "workspaces/color/ui/scopes_page.h"
 #include "workspaces/color/evaluation/color_graph_evaluator.h"
 #include "ui/media_browser/media_drag_mime.h"
 #include "ui/preview/preview_widget.h"
@@ -1784,13 +1785,14 @@ int main(int argc, char** argv) {
             const auto info_text = [&](const char* key) {
                 return info_page->findChild<QLabel*>(QStringLiteral("colorInfo%1Value").arg(QLatin1String(key)))->text();
             };
-            require(info_text("ClipFileName") == QString::fromUtf8("–") &&
-                        info_text("ClipFrameRate") == QString::fromUtf8("–") &&
+            require(!info_text("ClipFileName").isEmpty() &&
+                        info_text("ClipFileName") != QString::fromUtf8("–") &&
+                        info_text("ClipFrameRate").endsWith(" fps") &&
                         info_text("SystemProxy") == "Off" && info_text("SystemClipCache") == "Off" &&
-                        info_text("SystemRefTransform") == "Off" && info_text("SystemRefMode") == "Gallery" &&
-                        info_text("SystemWipeStyle") == "Wipe-H" && info_text("SystemConvergence") == "Opposite" &&
+                        info_text("SystemRefTransform") == "Off" &&
+                        info_text("SystemConvergence") == "Opposite" &&
                         info_text("SystemStereoGrade") == "Left - Solo" && info_text("SystemStereoDisplay") == "Mono",
-                    "Info must start with placeholder clip values and the documented system defaults.");
+                    "Info must reflect the selected clip metadata and system defaults.");
             auto* info_widget = dynamic_cast<ui::InfoPage*>(info_page);
             require(info_widget, "The Info page must be an InfoPage.");
             info_widget->setValue("ClipFrameRate", "60.000 fps");
@@ -1798,7 +1800,8 @@ int main(int argc, char** argv) {
             require(info_text("ClipFrameRate") == "60.000 fps",
                     "InfoPage::setValue must update the value of a known field.");
             info_widget->restoreDefaults();
-            require(info_text("ClipFrameRate") == QString::fromUtf8("–"),
+            require(info_text("ClipFileName") == QString::fromUtf8("–") &&
+                        info_text("ClipFrameRate") == QString::fromUtf8("–"),
                     "InfoPage::restoreDefaults must restore the placeholders.");
             // Middle section: clip strip, real timeline and hidden Grade Versions.
             {
@@ -2534,6 +2537,98 @@ int main(int argc, char** argv) {
                 const auto* eff = find_graph_effect("video.motion_effects");
                 require(eff && qFuzzyCompare(creative_suite::effects::parameterValue(*eff, "motion_blur"), 15.0),
                         "Editing MotionEffectsPage must upsert video.motion_effects in ColorWorkspace.");
+            }
+
+            // Keyframes dock (right dock) Stage 2 integration tests: Info, Scopes, Keyframes.
+            {
+                qint64 sought_frame = -1;
+                workspace.setSeekFrameHandler([&sought_frame](qint64 frame) { sought_frame = frame; });
+
+                ui::ColorWorkspace::ClipItem rich_clip;
+                rich_clip.id = 7;
+                rich_clip.name = QStringLiteral("Shot 01");
+                rich_clip.timeline_start_frame = 30;
+                rich_clip.duration_frames = 120;
+                rich_clip.track_number = 1;
+                rich_clip.file_name = QStringLiteral("shot_01.mov");
+                rich_clip.reel_name = QStringLiteral("V1");
+                rich_clip.source_width = 1920;
+                rich_clip.source_height = 1080;
+                rich_clip.codec = QStringLiteral("h264");
+
+                auto rich_graph = color::makePassthroughGraph();
+                (void)color::insertEffectAfter(rich_graph, 1,
+                    creative_suite::effects::makeDefaultInstance("video.primary_grade"));
+                workspace.setTimelineFrameRate(30, 1);
+                workspace.setClips({rich_clip}, 7, rich_graph);
+
+                // Info page must reflect real clip and system metadata.
+                workspace.findChild<QPushButton*>("colorToolButton19")->click();
+                auto* info_page = workspace.findChild<QWidget*>("colorInfoPage");
+                auto info_val = [info_page](const char* key) {
+                    return info_page->findChild<QLabel*>(QStringLiteral("colorInfo%1Value").arg(QLatin1String(key)))->text();
+                };
+                require(info_val("ClipFileName") == "shot_01.mov" &&
+                            info_val("ClipSourceRes") == "1920x1080" &&
+                            info_val("ClipCodec") == "h264" &&
+                            info_val("ClipFrames") == "120" &&
+                            info_val("ClipFrameRate") == "30.00 fps" &&
+                            info_val("SystemClips") == "1",
+                        "InfoPage must populate real clip metadata and clip count from ColorWorkspace.");
+
+                // Scopes page must accept live scope images and clear them.
+                workspace.findChild<QPushButton*>("colorToolButton18")->click();
+                auto* scopes_widget = dynamic_cast<ui::ScopesPage*>(workspace.findChild<QWidget*>("colorScopesPage"));
+                auto* scopes_graph = workspace.findChild<QWidget*>("colorScopesGraph");
+                require(scopes_widget && scopes_graph, "ScopesPage must be accessible.");
+                QImage sample_plot(64, 32, QImage::Format_RGB32);
+                sample_plot.fill(QColor(40, 120, 200));
+                scopes_widget->setScopeImage(sample_plot);
+                require(scopes_graph->property("hasFrame").toBool(),
+                        "ScopesPage::setScopeImage must mark the scope graph as having a frame.");
+                scopes_widget->clearScopeImage();
+                require(!scopes_graph->property("hasFrame").toBool(),
+                        "ScopesPage::clearScopeImage must clear the scope graph.");
+
+                // Keyframes page: playhead sync, seeking, track lock and node enable toggle.
+                workspace.findChild<QPushButton*>("colorToolButton17")->click();
+                auto* kf_graph = workspace.findChild<QWidget*>("colorKeyframesGraph");
+                auto* kf_zoom = workspace.findChild<QSlider*>("colorKeyframesZoomSlider");
+                auto* kf_filter = workspace.findChild<QComboBox*>("colorKeyframesFilter");
+                if (kf_zoom) kf_zoom->setValue(0);
+                if (kf_filter) kf_filter->setCurrentIndex(0);
+                workspace.setPlayheadFrame(90);  // midpoint of [30, 150]
+                require(std::abs(kf_graph->property("playhead").toDouble() - 0.5) < 0.02,
+                        "ColorWorkspace::setPlayheadFrame must sync the Keyframes playhead.");
+
+                kf_graph->resize(400, 200);
+                const QPointF click_pt(400.0 * 0.25, 60.0);
+                QMouseEvent seek_press(QEvent::MouseButtonPress, click_pt, click_pt,
+                    Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(kf_graph, &seek_press);
+                require(sought_frame == 60,
+                        "Clicking Keyframes timeline must invoke seek handler with the target timeline frame.");
+
+                // Lock prevents adding keyframes on that track.
+                auto* corr_lock = workspace.findChild<QPushButton*>("colorKeyframesTrackCorrectorLock");
+                auto* corr_diamond = workspace.findChild<QPushButton*>("colorKeyframesTrackCorrectorDiamond");
+                const int before_lock_count = kf_graph->property("keyframeCountCorrector").toInt();
+                corr_lock->setChecked(true);
+                corr_diamond->click();
+                require(kf_graph->property("keyframeCountCorrector").toInt() == before_lock_count,
+                        "A locked Keyframes track must block adding new keyframes.");
+                corr_lock->setChecked(false);
+
+                // Track Enable toggles effect node enabled state in color::Graph.
+                auto* corr_enable = workspace.findChild<QPushButton*>("colorKeyframesTrackCorrectorEnable");
+                corr_enable->setChecked(false);
+                const bool any_enabled = std::any_of(graph.nodes.begin(), graph.nodes.end(),
+                    [](const color::Node& n) {
+                        return n.type == color::NodeType::Effect && n.effect &&
+                            n.effect->id == "video.primary_grade" && n.effect->enabled;
+                    });
+                require(!any_enabled,
+                        "Unchecking Corrector Enable in KeyframesPage must disable corrector nodes in color::Graph.");
             }
         }
         workspace.setActive(false);

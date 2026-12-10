@@ -1,10 +1,10 @@
 # Color Keyframes Dock
 
-Status: **Stage 1 (visual only) is implemented for all three pages: 1 (Keyframes), 2 (Scopes)
-and 3 (Info).** Control names
-and defaults are taken from the maintainer's layout reference screenshots and are
-proposals until implemented and recorded as decisions. Behavior marked *Pending* has
-not been decided.
+[Português (pt-BR)](COLOR_KEYFRAMES_DOCK.pt-BR.md) · English is authoritative if the versions differ.
+
+Status: **Stage 2 (functional) is implemented for all three pages: 1 (Keyframes), 2 (Scopes),
+and 3 (Info).** Each page is wired to `ColorWorkspace`, the Viewer frame/scope pipeline,
+and `color::Graph` with regression coverage in `color_workspace_test`.
 
 ## Scope and staging
 
@@ -31,9 +31,9 @@ Delivery stages:
 
 | Button | Page title | Status |
 | --- | --- | --- |
-| 1 | Keyframes | Visual stage implemented |
-| 2 | Scopes | Visual stage implemented |
-| 3 | Info | Visual stage implemented |
+| 1 | Keyframes | Stage 2 implemented (playhead/scrub sync, Power Window keyframes, filter, zoom, lock, node enable) |
+| 2 | Scopes | Stage 2 implemented (live async Waveform/Parade/Histogram/Vectorscope, graticule toggle, expanded window) |
+| 3 | Info | Stage 2 implemented (live Clip metadata and Color workspace System state) |
 
 ## 1. Keyframes
 

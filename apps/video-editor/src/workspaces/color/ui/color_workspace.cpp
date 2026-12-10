@@ -1722,22 +1722,93 @@ ColorWorkspace::ColorWorkspace(QWidget* parent) : QWidget(parent) {
                             scroll->setObjectName("colorInfoScroll");
                             scroll->setFrameShape(QFrame::NoFrame);
                             scroll->setWidgetResizable(true);
-                            scroll->setWidget(new InfoPage(scroll));
+                            auto* w = new InfoPage(scroll);
+                            info_page_ = w;
+                            scroll->setWidget(w);
                             page = scroll;
+                            syncKeyframesDockPages();
                         } else if (i == 1) {
                             auto* scroll = new QScrollArea(pages);
                             scroll->setObjectName("colorScopesScroll");
                             scroll->setFrameShape(QFrame::NoFrame);
                             scroll->setWidgetResizable(true);
-                            scroll->setWidget(new ScopesPage(scroll));
+                            auto* w = new ScopesPage(scroll);
+                            scopes_page_ = w;
+                            w->setModeChangedHandler([this](const QString& mode_key) {
+                                if (scope_mode_) {
+                                    const int idx = scope_mode_->findData(mode_key);
+                                    if (idx >= 0) {
+                                        const QSignalBlocker blocker(scope_mode_);
+                                        scope_mode_->setCurrentIndex(idx);
+                                    }
+                                }
+                                if (!latest_scope_source_.isNull()) {
+                                    const QImage src = latest_scope_source_;
+                                    QPointer<ScopesPage> target_page = scopes_page_;
+                                    QPointer<ColorWorkspace> target_ws = this;
+                                    QThreadPool::globalInstance()->start([target_ws, target_page, src, mode_key] {
+                                        auto plot = calculateScope(src, mode_key);
+                                        QMetaObject::invokeMethod(target_ws, [target_ws, target_page, plot = std::move(plot)] {
+                                            if (target_ws) target_ws->latest_scope_plot_ = plot;
+                                            if (target_page) target_page->setScopeImage(plot);
+                                        }, Qt::QueuedConnection);
+                                    });
+                                }
+                            });
+                            scroll->setWidget(w);
                             page = scroll;
+                            syncKeyframesDockPages();
                         } else if (i == 0) {
                             auto* scroll = new QScrollArea(pages);
                             scroll->setObjectName("colorKeyframesScroll");
                             scroll->setFrameShape(QFrame::NoFrame);
                             scroll->setWidgetResizable(true);
-                            scroll->setWidget(new KeyframesPage(scroll));
+                            auto* w = new KeyframesPage(scroll);
+                            keyframes_page_ = w;
+                            w->setSeekRequestedHandler([this](qint64 target_frame) {
+                                setPlayheadFrame(target_frame);
+                                if (seek_frame_handler_) seek_frame_handler_(target_frame);
+                            });
+                            w->setAddKeyframeHandler([this](int track_index, qint64 local_frame) {
+                                if (track_index != 1) return;
+                                const auto nid = targetWindowNode();
+                                if (!nid || !selected_power_window_) return;
+                                auto graph = graph_;
+                                const auto* node = color::findNode(graph, *nid);
+                                if (!node) return;
+                                const auto found = std::find_if(node->power_windows.begin(), node->power_windows.end(),
+                                    [this](const auto& win) { return win.id == *selected_power_window_; });
+                                if (found == node->power_windows.end()) return;
+                                if (color::setPowerWindowGeometry(graph, *nid, *selected_power_window_,
+                                        local_frame, found->parameters)) {
+                                    if (grade_edit_started_handler_) grade_edit_started_handler_();
+                                    submit(std::move(graph), *nid, false);
+                                    if (grade_edit_finished_handler_) grade_edit_finished_handler_();
+                                    syncKeyframesDockPages();
+                                }
+                            });
+                            w->setTrackEnabledChangedHandler([this](int track_index, bool enabled) {
+                                auto graph = graph_;
+                                bool changed = false;
+                                for (auto& node : graph.nodes) {
+                                    if (node.type != color::NodeType::Effect || !node.effect) continue;
+                                    const bool is_sizing = node.effect->id == "video.input_sizing";
+                                    if ((track_index == 2 && is_sizing) || (track_index == 1 && !is_sizing)) {
+                                        if (node.effect->enabled != enabled) {
+                                            node.effect->enabled = enabled;
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                                if (changed) {
+                                    if (grade_edit_started_handler_) grade_edit_started_handler_();
+                                    submit(std::move(graph), selected_node_, false);
+                                    if (grade_edit_finished_handler_) grade_edit_finished_handler_();
+                                }
+                            });
+                            scroll->setWidget(w);
                             page = scroll;
+                            syncKeyframesDockPages();
                         } else {
                             page = new QWidget(pages);
                         }
@@ -2498,6 +2569,9 @@ void ColorWorkspace::setTimelineFrameRate(int numerator, int denominator) {
 void ColorWorkspace::setPlayheadFrame(qint64 frame) {
     playhead_frame_ = std::max<qint64>(0, frame);
     if (timeline_view_ != nullptr) timeline_view_->setPlayheadFrame(frame);
+    if (keyframes_page_ && selected_clip_ != 0 && selected_clip_duration_frames_ > 0) {
+        keyframes_page_->setPlayheadFrame(playhead_frame_);
+    }
     updateViewerTimecodes();
 }
 
@@ -2517,6 +2591,7 @@ void ColorWorkspace::updateViewerTimecodes() {
 
 void ColorWorkspace::setClips(std::vector<ClipItem> clips, timeline::ClipId selected,
     color::Graph graph) {
+    clips_data_ = clips;
     const auto previous_selected_clip = selected_clip_;
     if (grade_comparison_reference_ && selected != grade_comparison_reference_->clip_id)
         clearGradeComparisonReference(true);
@@ -2667,6 +2742,10 @@ void ColorWorkspace::setGradeEditBatchHandlers(std::function<void()> started,
 
 void ColorWorkspace::setPlaybackHandler(std::function<void(playback::PlaybackCommand)> handler) {
     playback_handler_ = std::move(handler);
+}
+
+void ColorWorkspace::setSeekFrameHandler(std::function<void(qint64)> handler) {
+    seek_frame_handler_ = std::move(handler);
 }
 
 void ColorWorkspace::setScopeFrameRequestHandler(
@@ -4003,6 +4082,109 @@ void ColorWorkspace::syncMotionDockPages() {
     if (motion_effects_page_) {
         if (const auto* eff = find_effect("video.motion_effects")) motion_effects_page_->setEffect(*eff);
     }
+    syncKeyframesDockPages();
+}
+
+void ColorWorkspace::syncKeyframesDockPages() {
+    if (scopes_page_) {
+        if (!latest_scope_plot_.isNull()) scopes_page_->setScopeImage(latest_scope_plot_);
+        else scopes_page_->clearScopeImage();
+    }
+    const ClipItem* selected_item = nullptr;
+    if (selected_clip_ != 0) {
+        for (const auto& item : clips_data_) {
+            if (item.id == selected_clip_) {
+                selected_item = &item;
+                break;
+            }
+        }
+    }
+    if (keyframes_page_ && selected_item != nullptr && selected_item->duration_frames > 0) {
+        keyframes_page_->setTimelineContext(selected_item->timeline_start_frame,
+            selected_item->duration_frames, frame_rate_numerator_, frame_rate_denominator_);
+        keyframes_page_->setPlayheadFrame(playhead_frame_);
+
+        std::vector<double> corrector_kfs;
+        std::vector<double> sizing_kfs;
+        bool has_corrector = false;
+        bool corrector_enabled = false;
+        bool has_sizing = false;
+        bool sizing_enabled = false;
+        for (const auto& node : graph_.nodes) {
+            if (node.type == color::NodeType::Effect && node.effect) {
+                if (node.effect->id == "video.input_sizing") {
+                    has_sizing = true;
+                    if (node.effect->enabled) sizing_enabled = true;
+                } else {
+                    has_corrector = true;
+                    if (node.effect->enabled) corrector_enabled = true;
+                }
+            }
+            for (const auto& win : node.power_windows) {
+                for (const auto& keys : win.keyframes) {
+                    for (const auto& kf : keys) {
+                        const double frac = std::clamp(
+                            static_cast<double>(kf.frame) / static_cast<double>(selected_item->duration_frames),
+                            0.0, 1.0);
+                        corrector_kfs.push_back(frac);
+                    }
+                }
+            }
+        }
+        if (corrector_kfs.empty()) corrector_kfs.push_back(0.0);
+        if (sizing_kfs.empty()) sizing_kfs.push_back(0.0);
+        keyframes_page_->setTrackKeyframes(std::move(corrector_kfs), std::move(sizing_kfs));
+        keyframes_page_->setTrackEnabledState(
+            has_corrector ? corrector_enabled : true,
+            has_sizing ? sizing_enabled : true);
+    }
+    if (info_page_ && selected_item != nullptr) {
+        const QString unknown = QString::fromUtf8("–");
+        info_page_->setValue(QStringLiteral("ClipFileName"),
+            !selected_item->file_name.isEmpty() ? selected_item->file_name : selected_item->name);
+        info_page_->setValue(QStringLiteral("ClipReelName"),
+            !selected_item->reel_name.isEmpty() ? selected_item->reel_name
+                                                : QStringLiteral("V%1").arg(selected_item->track_number));
+        info_page_->setValue(QStringLiteral("ClipStartTC"),
+            formatFrameTimecode(selected_item->timeline_start_frame,
+                frame_rate_numerator_, frame_rate_denominator_));
+        info_page_->setValue(QStringLiteral("ClipEndTC"),
+            formatFrameTimecode(selected_item->timeline_start_frame + selected_item->duration_frames,
+                frame_rate_numerator_, frame_rate_denominator_));
+        info_page_->setValue(QStringLiteral("ClipDuration"),
+            formatFrameTimecode(selected_item->duration_frames,
+                frame_rate_numerator_, frame_rate_denominator_));
+        info_page_->setValue(QStringLiteral("ClipFrames"),
+            QString::number(selected_item->duration_frames));
+        info_page_->setValue(QStringLiteral("ClipVersion"),
+            selected_item->grade_versions.empty()
+                ? QStringLiteral("Version 1")
+                : QStringLiteral("%1 (%2)").arg(
+                    QString::fromStdString(selected_item->grade_versions.back().name))
+                    .arg(selected_item->grade_versions.size()));
+        const double fps = static_cast<double>(std::max(1, frame_rate_numerator_)) /
+            static_cast<double>(std::max(1, frame_rate_denominator_));
+        info_page_->setValue(QStringLiteral("ClipFrameRate"),
+            QStringLiteral("%1 fps").arg(fps, 0, 'f', 2));
+        info_page_->setValue(QStringLiteral("ClipSourceRes"),
+            (selected_item->source_width > 0 && selected_item->source_height > 0)
+                ? QStringLiteral("%1x%2").arg(selected_item->source_width).arg(selected_item->source_height)
+                : unknown);
+        info_page_->setValue(QStringLiteral("ClipCodec"),
+            !selected_item->codec.isEmpty() ? selected_item->codec : unknown);
+
+        info_page_->setValue(QStringLiteral("SystemClips"),
+            QString::number(clips_data_.size()));
+        const QString ref_mode = reference_source_ == ReferenceSource::Gallery
+            ? QStringLiteral("Gallery")
+            : (reference_source_ == ReferenceSource::GradeVersion
+                ? QStringLiteral("Grade Version")
+                : QStringLiteral("Off"));
+        info_page_->setValue(QStringLiteral("SystemRefMode"), ref_mode);
+        if (comparison_mode_) {
+            info_page_->setValue(QStringLiteral("SystemWipeStyle"), comparison_mode_->currentText());
+        }
+    }
 }
 
 void ColorWorkspace::applyAutoBalance() {
@@ -4170,8 +4352,10 @@ void ColorWorkspace::renderScopeFrame(rendering::PreviewFramePayload identity,
                 current.timeline_frame == identity.timeline_frame &&
                 current.rgba == identity.rgba && current.gpu == identity.gpu;
             if (same_frame) {
+                target->latest_scope_plot_ = image;
                 target->waveform_->setText({});
                 target->waveform_->setPixmap(QPixmap::fromImage(image));
+                if (target->scopes_page_) target->scopes_page_->setScopeImage(image);
             }
             (void)frame_owner;
         }, Qt::QueuedConnection);

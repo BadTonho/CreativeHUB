@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPolygonF>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QVBoxLayout>
 
@@ -27,17 +28,33 @@ QString tr(const char* text) {
 constexpr int kRulerHeight = 32;
 constexpr int kRowHeight = 26;
 constexpr int kTrackCount = 3;  // Master, Corrector 1, Sizing
-// Notional timeline: the second ruler label sits 69% along and reads 26:40 at
-// 60 frames per second, which sets the total length used for the timecode.
+// Notional timeline used when no clip is bound: the second ruler label sits
+// 69% along and reads 26:40 at 60 fps.
 constexpr double kSecondTickFraction = 0.69;
 constexpr double kSecondTickSeconds = 26.0 + 40.0 / 60.0;
 constexpr double kTotalSeconds = kSecondTickSeconds / kSecondTickFraction;
-constexpr int kFramesPerSecond = 60;
+constexpr int kDefaultFramesPerSecond = 60;
 
-QString timecodeAt(double fraction) {
+QString formatFramesTimecode(qint64 frame, int fps_num, int fps_den) {
+    const qint64 clamped = std::max<qint64>(0, frame);
+    const int fps = std::max(1, static_cast<int>(std::lround(
+        static_cast<double>(std::max(1, fps_num)) / std::max(1, fps_den))));
+    const qint64 total_seconds = clamped / fps;
+    const int ff = static_cast<int>(clamped % fps);
+    const int ss = static_cast<int>(total_seconds % 60);
+    const int mm = static_cast<int>((total_seconds / 60) % 60);
+    const int hh = static_cast<int>(total_seconds / 3600);
+    return QStringLiteral("%1:%2:%3:%4")
+        .arg(hh, 2, 10, QLatin1Char('0'))
+        .arg(mm, 2, 10, QLatin1Char('0'))
+        .arg(ss, 2, 10, QLatin1Char('0'))
+        .arg(ff, 2, 10, QLatin1Char('0'));
+}
+
+QString notionalTimecodeAt(double fraction) {
     const double seconds = std::clamp(fraction, 0.0, 1.0) * kTotalSeconds;
     const int whole = static_cast<int>(seconds);
-    const int frames = static_cast<int>((seconds - whole) * kFramesPerSecond);
+    const int frames = static_cast<int>((seconds - whole) * kDefaultFramesPerSecond);
     return QStringLiteral("%1:%2:%3:%4")
         .arg(whole / 3600, 2, 10, QLatin1Char('0'))
         .arg(whole / 60 % 60, 2, 10, QLatin1Char('0'))
@@ -58,12 +75,49 @@ public:
     void resetKeyframes() {
         keyframes_ = {std::vector<double>{}, std::vector<double>{0.0}, std::vector<double>{0.0}};
         playhead_ = 0.0;
+        zoom_ = 0;
+        filter_mode_ = 0;
+        collapsed_ = false;
         publish();
         update();
     }
-    void setPlayheadChangedHandler(std::function<void(double)> handler) {
+
+    void setTimelineContext(qint64 clip_start, qint64 clip_duration, int fps_num, int fps_den) {
+        clip_start_ = clip_start;
+        clip_duration_ = clip_duration;
+        fps_num_ = std::max(1, fps_num);
+        fps_den_ = std::max(1, fps_den);
+        update();
+    }
+
+    void setTrackKeyframes(std::vector<double> corrector, std::vector<double> sizing) {
+        keyframes_[1] = std::move(corrector);
+        keyframes_[2] = std::move(sizing);
+        std::sort(keyframes_[1].begin(), keyframes_[1].end());
+        std::sort(keyframes_[2].begin(), keyframes_[2].end());
+        publish();
+        update();
+    }
+
+    void setZoom(int zoom) {
+        zoom_ = std::clamp(zoom, 0, 100);
+        update();
+    }
+
+    void setFilterMode(int mode) {
+        filter_mode_ = std::clamp(mode, 0, 2);
+        update();
+    }
+
+    void setCollapsed(bool collapsed) {
+        collapsed_ = collapsed;
+        update();
+    }
+
+    void setPlayheadChangedHandler(std::function<void(double, bool)> handler) {
         playhead_changed_ = std::move(handler);
     }
+
     // Adds a keyframe at the playhead on a track (1 = Corrector, 2 = Sizing).
     void addKeyframe(int track) {
         auto& list = keyframes_.at(static_cast<std::size_t>(track));
@@ -76,11 +130,23 @@ public:
         publish();
         update();
     }
-    void setPlayhead(double fraction) {
+
+    void setPlayhead(double fraction, bool from_user = false) {
         playhead_ = std::clamp(fraction, 0.0, 1.0);
         publish();
         update();
-        if (playhead_changed_) playhead_changed_(playhead_);
+        if (playhead_changed_) playhead_changed_(playhead_, from_user);
+    }
+
+    [[nodiscard]] double playhead() const noexcept { return playhead_; }
+
+    [[nodiscard]] QString formattedTimecode(double fraction) const {
+        if (clip_duration_ > 0) {
+            const qint64 frame = clip_start_ + static_cast<qint64>(std::lround(
+                std::clamp(fraction, 0.0, 1.0) * static_cast<double>(clip_duration_)));
+            return formatFramesTimecode(frame, fps_num_, fps_den_);
+        }
+        return notionalTimecodeAt(fraction);
     }
 
 protected:
@@ -88,33 +154,54 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.fillRect(rect(), QColor("#20242a"));
+
+        const auto [win_start, win_span] = visibleWindow();
+        auto fraction_to_x = [&](double fraction) {
+            return ((fraction - win_start) / win_span) * width();
+        };
+
         // Ruler with two timecodes.
         painter.fillRect(QRectF(0, 0, width(), kRulerHeight), QColor("#1a1e24"));
         painter.setPen(QColor("#9aa4b0"));
-        painter.drawText(QPointF(6.0, kRulerHeight - 8.0), timecodeAt(0.0));
+        painter.drawText(QPointF(6.0, kRulerHeight - 8.0), formattedTimecode(win_start));
         const double second_x = width() * kSecondTickFraction;
-        painter.drawText(QPointF(second_x + 6.0, kRulerHeight - 8.0), QStringLiteral("00:00:26:40"));
+        const double second_frac = win_start + win_span * kSecondTickFraction;
+        const QString second_label = clip_duration_ > 0
+            ? formattedTimecode(second_frac)
+            : (zoom_ == 0 ? QStringLiteral("00:00:26:40") : notionalTimecodeAt(second_frac));
+        painter.drawText(QPointF(second_x + 6.0, kRulerHeight - 8.0), second_label);
         painter.setPen(QPen(QColor("#39424e"), 1.0));
         painter.drawLine(QPointF(second_x, kRulerHeight - 10.0), QPointF(second_x, height()));
+
+        // Determine visible tracks in order.
+        std::vector<int> visible_tracks{0};
+        if (!collapsed_) {
+            if (filter_mode_ == 0 || filter_mode_ == 1) visible_tracks.push_back(1);
+            if (filter_mode_ == 0 || filter_mode_ == 2) visible_tracks.push_back(2);
+        }
 
         // Master row: a grey bar across the whole timeline.
         painter.fillRect(QRectF(0, kRulerHeight, width(), kRowHeight), QColor("#6b6b6b"));
         painter.setPen(QPen(QColor("#14181e"), 1.0));
-        for (int row = 1; row <= kTrackCount; ++row)
+        for (int row = 1; row <= static_cast<int>(visible_tracks.size()); ++row)
             painter.drawLine(QPointF(0, kRulerHeight + row * kRowHeight),
                 QPointF(width(), kRulerHeight + row * kRowHeight));
 
         // Keyframe markers.
         painter.setPen(QPen(QColor("#14181e"), 1.0));
         painter.setBrush(QColor("#f2f5f8"));
-        for (int track = 0; track < kTrackCount; ++track) {
-            const double y = kRulerHeight + track * kRowHeight + kRowHeight / 2.0;
-            for (const double value : keyframesFor(track))
-                painter.drawEllipse(QPointF(value * width(), y), 3.5, 3.5);
+        for (int row = 0; row < static_cast<int>(visible_tracks.size()); ++row) {
+            const int track = visible_tracks[static_cast<std::size_t>(row)];
+            const double y = kRulerHeight + row * kRowHeight + kRowHeight / 2.0;
+            for (const double value : keyframesFor(track)) {
+                const double x = fraction_to_x(value);
+                if (x >= -6.0 && x <= width() + 6.0)
+                    painter.drawEllipse(QPointF(x, y), 3.5, 3.5);
+            }
         }
 
         // Playhead: red line with a flag.
-        const double x = playhead_ * width();
+        const double x = fraction_to_x(playhead_);
         painter.setPen(QPen(QColor("#e0403a"), 1.5));
         painter.drawLine(QPointF(x, 6.0), QPointF(x, height()));
         painter.setPen(Qt::NoPen);
@@ -122,14 +209,31 @@ protected:
         painter.drawPolygon(QPolygonF({QPointF(x - 6.0, 2.0), QPointF(x + 6.0, 2.0),
             QPointF(x + 6.0, 10.0), QPointF(x, 16.0), QPointF(x - 6.0, 10.0)}));
     }
+
     void mousePressEvent(QMouseEvent* event) override {
-        if (event->button() == Qt::LeftButton) setPlayhead(event->position().x() / width());
+        if (event->button() == Qt::LeftButton) setPlayheadFromX(event->position().x());
     }
+
     void mouseMoveEvent(QMouseEvent* event) override {
-        if (event->buttons() & Qt::LeftButton) setPlayhead(event->position().x() / width());
+        if (event->buttons() & Qt::LeftButton) setPlayheadFromX(event->position().x());
     }
 
 private:
+    [[nodiscard]] std::pair<double, double> visibleWindow() const noexcept {
+        const double factor = 1.0 + (zoom_ / 100.0) * 7.0;  // 1x to 8x zoom
+        const double span = 1.0 / factor;
+        double start = playhead_ - span * 0.5;
+        start = std::clamp(start, 0.0, std::max(0.0, 1.0 - span));
+        return {start, span};
+    }
+
+    void setPlayheadFromX(double x) {
+        if (width() <= 0) return;
+        const auto [win_start, win_span] = visibleWindow();
+        const double frac = win_start + std::clamp(x / width(), 0.0, 1.0) * win_span;
+        setPlayhead(frac, true);
+    }
+
     // Master shows the union of the other tracks.
     [[nodiscard]] std::vector<double> keyframesFor(int track) const {
         if (track != 0) return keyframes_[static_cast<std::size_t>(track)];
@@ -141,6 +245,7 @@ private:
             merged.end());
         return merged;
     }
+
     // Playhead and counts are exposed as properties for tests.
     void publish() {
         setProperty("playhead", playhead_);
@@ -151,7 +256,14 @@ private:
 
     std::array<std::vector<double>, kTrackCount> keyframes_;
     double playhead_ = 0.0;
-    std::function<void(double)> playhead_changed_;
+    int zoom_ = 0;
+    int filter_mode_ = 0;
+    bool collapsed_ = false;
+    qint64 clip_start_ = 0;
+    qint64 clip_duration_ = 0;
+    int fps_num_ = kDefaultFramesPerSecond;
+    int fps_den_ = 1;
+    std::function<void(double, bool)> playhead_changed_;
 };
 
 QPushButton* makeButton(QWidget* parent, const QString& text, const QString& name,
@@ -204,8 +316,10 @@ KeyframesPage::KeyframesPage(QWidget* parent) : QWidget(parent) {
     zoom->setFixedWidth(110);
     zoom->setFocusPolicy(Qt::NoFocus);
     header->addWidget(zoom);
-    header->addWidget(makeButton(this, QStringLiteral("⇤"),
-        QStringLiteral("colorKeyframesCollapseButton"), tr("Collapse"), 26));
+    auto* collapse = makeButton(this, QStringLiteral("⇤"),
+        QStringLiteral("colorKeyframesCollapseButton"), tr("Collapse"), 26);
+    collapse->setCheckable(true);
+    header->addWidget(collapse);
     root->addLayout(header);
 
     // Body: track list on the left, timeline on the right, rows aligned.
@@ -216,7 +330,7 @@ KeyframesPage::KeyframesPage(QWidget* parent) : QWidget(parent) {
     auto* list_layout = new QVBoxLayout(list);
     list_layout->setContentsMargins(0, 0, 0, 0);
     list_layout->setSpacing(0);
-    auto* timecode = new QLabel(timecodeAt(0.0), list);
+    auto* timecode = new QLabel(notionalTimecodeAt(0.0), list);
     timecode->setObjectName("colorKeyframesTimecode");
     timecode->setAlignment(Qt::AlignCenter);
     timecode->setFixedHeight(kRulerHeight);
@@ -241,60 +355,158 @@ KeyframesPage::KeyframesPage(QWidget* parent) : QWidget(parent) {
         ++track_index;
         const QString stem = QStringLiteral("colorKeyframesTrack") + QLatin1String(track.name);
         auto* row = new QWidget(list);
+        row->setObjectName(stem + QStringLiteral("Row"));
         row->setFixedHeight(kRowHeight);
         auto* row_layout = new QHBoxLayout(row);
         row_layout->setContentsMargins(4, 0, 4, 0);
         row_layout->setSpacing(2);
-        auto* enable = makeButton(this, QStringLiteral("●"), stem + QStringLiteral("Enable"),
+        auto* enable = makeButton(row, QStringLiteral("●"), stem + QStringLiteral("Enable"),
             tr("Enable track"));
         enable->setCheckable(true);
         enable->setChecked(true);
-        auto* lock = makeButton(this, QStringLiteral("▣"), stem + QStringLiteral("Lock"),
+        auto* lock = makeButton(row, QStringLiteral("▣"), stem + QStringLiteral("Lock"),
             tr("Lock track"));
         lock->setCheckable(true);
-        auto* diamond = makeButton(this, QStringLiteral("◆"), stem + QStringLiteral("Diamond"),
+        auto* diamond = makeButton(row, QStringLiteral("◆"), stem + QStringLiteral("Diamond"),
             tr("Add keyframe at playhead"));
-        auto* expand = makeButton(this, QStringLiteral("›"), stem + QStringLiteral("Expand"),
+        auto* expand = makeButton(row, QStringLiteral("›"), stem + QStringLiteral("Expand"),
             tr("Expand track"));
         expand->setCheckable(true);
         for (auto* button : {enable, lock, diamond, expand}) row_layout->addWidget(button);
         row_layout->addWidget(new QLabel(tr(track.label), row), 1);
         list_layout->addWidget(row);
-        // Expanding only swaps the chevron for now.
         connect(expand, &QPushButton::toggled, this, [expand](bool open) {
             expand->setText(open ? QStringLiteral("⌄") : QStringLiteral("›"));
         });
         const int index = track_index;
-        connect(diamond, &QPushButton::clicked, this, [this, index] {
-            // KeyframesGraph has no Q_OBJECT, so match it with dynamic_cast.
-            if (auto* graph = dynamic_cast<KeyframesGraph*>(findChild<QWidget*>("colorKeyframesGraph")))
+        connect(enable, &QPushButton::toggled, this, [this, index](bool checked) {
+            if (!updating_ && on_track_enabled_) on_track_enabled_(index, checked);
+        });
+        connect(diamond, &QPushButton::clicked, this, [this, index, lock] {
+            if (lock->isChecked()) return;
+            if (auto* graph = dynamic_cast<KeyframesGraph*>(findChild<QWidget*>("colorKeyframesGraph"))) {
                 graph->addKeyframe(index);
+                if (on_add_keyframe_ && clip_duration_frames_ > 0) {
+                    const qint64 local_frame = static_cast<qint64>(std::lround(
+                        graph->playhead() * static_cast<double>(clip_duration_frames_)));
+                    on_add_keyframe_(index, local_frame);
+                }
+            }
         });
     }
     list_layout->addStretch(1);
     body->addWidget(list);
     auto* graph = new KeyframesGraph(this);
     graph->setObjectName("colorKeyframesGraph");
-    graph->setPlayheadChangedHandler(
-        [timecode](double fraction) { timecode->setText(timecodeAt(fraction)); });
+    graph->setPlayheadChangedHandler([this, graph, timecode](double fraction, bool from_user) {
+        timecode->setText(graph->formattedTimecode(fraction));
+        if (from_user && on_seek_ && clip_duration_frames_ > 0) {
+            const qint64 target_frame = clip_start_frame_ + static_cast<qint64>(std::lround(
+                std::clamp(fraction, 0.0, 1.0) * static_cast<double>(clip_duration_frames_)));
+            on_seek_(target_frame);
+        }
+    });
     body->addWidget(graph, 1);
     root->addLayout(body, 1);
 
+    connect(filter, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, graph](int index) {
+        graph->setFilterMode(index);
+        applyRowVisibility();
+    });
+    connect(zoom, &QSlider::valueChanged, graph, [graph](int value) {
+        graph->setZoom(value);
+    });
+    connect(collapse, &QPushButton::toggled, this, [this, graph](bool checked) {
+        collapsed_ = checked;
+        graph->setCollapsed(checked);
+        applyRowVisibility();
+    });
+}
+
+void KeyframesPage::setTimelineContext(qint64 clip_start_frame, qint64 clip_duration_frames,
+    int fps_numerator, int fps_denominator) {
+    clip_start_frame_ = clip_start_frame;
+    clip_duration_frames_ = std::max<qint64>(0, clip_duration_frames);
+    fps_numerator_ = std::max(1, fps_numerator);
+    fps_denominator_ = std::max(1, fps_denominator);
+    if (auto* graph = dynamic_cast<KeyframesGraph*>(findChild<QWidget*>("colorKeyframesGraph"))) {
+        graph->setTimelineContext(clip_start_frame_, clip_duration_frames_, fps_numerator_, fps_denominator_);
+        if (auto* tc = findChild<QLabel*>("colorKeyframesTimecode")) {
+            tc->setText(graph->formattedTimecode(graph->playhead()));
+        }
+    }
+}
+
+void KeyframesPage::setPlayheadFrame(qint64 timeline_frame) {
+    if (clip_duration_frames_ <= 0) return;
+    const double frac = std::clamp(
+        static_cast<double>(timeline_frame - clip_start_frame_) /
+            static_cast<double>(clip_duration_frames_),
+        0.0, 1.0);
+    if (auto* graph = dynamic_cast<KeyframesGraph*>(findChild<QWidget*>("colorKeyframesGraph"))) {
+        graph->setPlayhead(frac, false);
+    }
+}
+
+void KeyframesPage::setTrackKeyframes(std::vector<double> corrector_fractions,
+    std::vector<double> sizing_fractions) {
+    if (auto* graph = dynamic_cast<KeyframesGraph*>(findChild<QWidget*>("colorKeyframesGraph"))) {
+        graph->setTrackKeyframes(std::move(corrector_fractions), std::move(sizing_fractions));
+    }
+}
+
+void KeyframesPage::setTrackEnabledState(bool corrector_enabled, bool sizing_enabled) {
+    updating_ = true;
+    if (auto* btn = findChild<QPushButton*>("colorKeyframesTrackCorrectorEnable")) {
+        const QSignalBlocker blocker(btn);
+        btn->setChecked(corrector_enabled);
+    }
+    if (auto* btn = findChild<QPushButton*>("colorKeyframesTrackSizingEnable")) {
+        const QSignalBlocker blocker(btn);
+        btn->setChecked(sizing_enabled);
+    }
+    updating_ = false;
+}
+
+void KeyframesPage::setSeekRequestedHandler(std::function<void(qint64)> on_seek) {
+    on_seek_ = std::move(on_seek);
+}
+
+void KeyframesPage::setAddKeyframeHandler(std::function<void(int, qint64)> on_add_keyframe) {
+    on_add_keyframe_ = std::move(on_add_keyframe);
+}
+
+void KeyframesPage::setTrackEnabledChangedHandler(std::function<void(int, bool)> on_track_enabled) {
+    on_track_enabled_ = std::move(on_track_enabled);
+}
+
+void KeyframesPage::applyRowVisibility() {
+    const auto* filter = findChild<QComboBox*>("colorKeyframesFilter");
+    const int mode = filter ? filter->currentIndex() : 0;
+    if (auto* row = findChild<QWidget*>("colorKeyframesTrackCorrectorRow")) {
+        row->setVisible(!collapsed_ && (mode == 0 || mode == 1));
+    }
+    if (auto* row = findChild<QWidget*>("colorKeyframesTrackSizingRow")) {
+        row->setVisible(!collapsed_ && (mode == 0 || mode == 2));
+    }
 }
 
 void KeyframesPage::restoreDefaults() {
+    updating_ = true;
     for (auto* button : findChildren<QPushButton*>()) {
         if (!button->isCheckable()) continue;
-        // Track enables are on by default; locks and expanders are off.
+        // Track enables are on by default; locks, collapse and expanders are off.
         button->setChecked(button->objectName().endsWith(QLatin1String("Enable")));
     }
     if (auto* filter = findChild<QComboBox*>("colorKeyframesFilter")) filter->setCurrentIndex(0);
     if (auto* zoom = findChild<QSlider*>("colorKeyframesZoomSlider")) zoom->setValue(0);
-    // KeyframesGraph has no Q_OBJECT, so match it with dynamic_cast.
+    collapsed_ = false;
     if (auto* graph = dynamic_cast<KeyframesGraph*>(findChild<QWidget*>("colorKeyframesGraph"))) {
         graph->resetKeyframes();
-        graph->setPlayhead(0.0);
+        graph->setPlayhead(0.0, false);
     }
+    applyRowVisibility();
+    updating_ = false;
 }
 
 }  // namespace ui
