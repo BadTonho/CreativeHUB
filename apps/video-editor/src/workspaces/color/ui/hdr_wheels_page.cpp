@@ -12,6 +12,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QVBoxLayout>
 
@@ -412,9 +413,104 @@ HdrWheelsPage::HdrWheelsPage(QWidget* parent) : QWidget(parent) {
     root->addLayout(bottom);
 
     connect(reset_all, &QPushButton::clicked, this, [this] { restoreDefaults(); });
+
+    for (auto* box : findChildren<QDoubleSpinBox*>()) {
+        connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) {
+            if (!updating_) emitEffect();
+        });
+    }
+}
+
+void HdrWheelsPage::setEffectChangedHandler(
+    std::function<void(const creative_suite::effects::EffectInstance&)> on_changed) {
+    on_changed_ = std::move(on_changed);
+}
+
+void HdrWheelsPage::setEffect(const creative_suite::effects::EffectInstance& effect) {
+    if (effect.id != "video.hdr_wheels") return;
+    updating_ = true;
+    auto set_spin = [this](const QString& name, double value) {
+        if (auto* box = findChild<QDoubleSpinBox*>(name)) {
+            const QSignalBlocker blocker(box);
+            box->setValue(value);
+        }
+        if (auto* slider = findChild<QSlider*>(name + QStringLiteral("Slider"))) {
+            const QSignalBlocker blocker(slider);
+            slider->setValue(static_cast<int>(std::lround(value * kSliderScale)));
+        }
+    };
+    using creative_suite::effects::parameterValue;
+    const struct { const char* ui; const char* key; bool has_zone; } zones[] = {
+        {"Dark", "dark", true},
+        {"Shadow", "shadow", true},
+        {"Light", "light", true},
+        {"Global", "global", false},
+    };
+    for (const auto& z : zones) {
+        const QString prefix = QStringLiteral("colorHdrWheels") + QLatin1String(z.ui);
+        const std::string k(z.key);
+        const double x = parameterValue(effect, k + "_x");
+        const double y = parameterValue(effect, k + "_y");
+        set_spin(prefix + QStringLiteral("X"), x);
+        set_spin(prefix + QStringLiteral("Y"), y);
+        set_spin(prefix + QStringLiteral("Exp"), parameterValue(effect, k + "_exp"));
+        set_spin(prefix + QStringLiteral("Sat"), parameterValue(effect, k + "_sat"));
+        if (z.has_zone) {
+            set_spin(prefix + QStringLiteral("ZoneValue"), parameterValue(effect, k + "_range"));
+        }
+        if (auto* w = findChild<QWidget*>(prefix + QStringLiteral("Wheel"))) {
+            if (auto* wheel = dynamic_cast<WheelWidget*>(w)) wheel->setPosition(x, y);
+        }
+    }
+    set_spin(QStringLiteral("colorHdrWheelsTemp"), parameterValue(effect, "temp"));
+    set_spin(QStringLiteral("colorHdrWheelsTint"), parameterValue(effect, "tint"));
+    set_spin(QStringLiteral("colorHdrWheelsHue"), parameterValue(effect, "hue"));
+    set_spin(QStringLiteral("colorHdrWheelsCont"), parameterValue(effect, "contrast"));
+    set_spin(QStringLiteral("colorHdrWheelsPivot"), parameterValue(effect, "pivot"));
+    set_spin(QStringLiteral("colorHdrWheelsMD"), parameterValue(effect, "midtone_detail"));
+    set_spin(QStringLiteral("colorHdrWheelsBOfs"), parameterValue(effect, "black_offset"));
+    updating_ = false;
+}
+
+void HdrWheelsPage::emitEffect() {
+    if (!on_changed_) return;
+    auto val = [this](const QString& name, double fallback) {
+        if (auto* box = findChild<QDoubleSpinBox*>(name)) return box->value();
+        return fallback;
+    };
+    auto eff = creative_suite::effects::makeDefaultInstance("video.hdr_wheels");
+    auto set = [&](std::string_view key, double v) {
+        (void)creative_suite::effects::setParameterValue(eff, key, v);
+    };
+    const struct { const char* ui; const char* key; bool has_zone; double def_range; } zones[] = {
+        {"Dark", "dark", true, -1.5},
+        {"Shadow", "shadow", true, 1.0},
+        {"Light", "light", true, -1.0},
+        {"Global", "global", false, 0.0},
+    };
+    for (const auto& z : zones) {
+        const QString prefix = QStringLiteral("colorHdrWheels") + QLatin1String(z.ui);
+        const std::string k(z.key);
+        set(k + "_x", val(prefix + QStringLiteral("X"), 0.0));
+        set(k + "_y", val(prefix + QStringLiteral("Y"), 0.0));
+        set(k + "_exp", val(prefix + QStringLiteral("Exp"), 0.0));
+        set(k + "_sat", val(prefix + QStringLiteral("Sat"), 1.0));
+        if (z.has_zone) {
+            set(k + "_range", val(prefix + QStringLiteral("ZoneValue"), z.def_range));
+        }
+    }
+    set("temp", val(QStringLiteral("colorHdrWheelsTemp"), 0.0));
+    set("tint", val(QStringLiteral("colorHdrWheelsTint"), 0.0));
+    set("hue", val(QStringLiteral("colorHdrWheelsHue"), 0.0));
+    set("contrast", val(QStringLiteral("colorHdrWheelsCont"), 1.0));
+    set("pivot", val(QStringLiteral("colorHdrWheelsPivot"), 0.0));
+    set("midtone_detail", val(QStringLiteral("colorHdrWheelsMD"), 0.0));
+    set("black_offset", val(QStringLiteral("colorHdrWheelsBOfs"), 0.0));
+    on_changed_(eff);
 }
 
 void HdrWheelsPage::restoreDefaults() {
+    updating_ = true;
     for (auto* box : findChildren<QDoubleSpinBox*>())
         box->setValue(box->property("defaultValue").toDouble());
     // WheelWidget has no Q_OBJECT, so match it with dynamic_cast.
@@ -422,6 +518,8 @@ void HdrWheelsPage::restoreDefaults() {
         if (auto* wheel = dynamic_cast<WheelWidget*>(child)) wheel->setPosition(0.0, 0.0);
     }
     if (auto* first = findChild<QPushButton*>("colorHdrWheelsZoneDot1")) first->setChecked(true);
+    updating_ = false;
+    emitEffect();
 }
 
 }  // namespace ui

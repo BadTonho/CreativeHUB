@@ -9,7 +9,10 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
+
+#include <cmath>
 
 namespace ui {
 namespace {
@@ -163,10 +166,116 @@ CameraRawPage::CameraRawPage(QWidget* parent) : QWidget(parent) {
     root->addLayout(footer);
 
     connect(decode_using, qOverload<int>(&QComboBox::currentIndexChanged), this,
-        [this](int) { updateDecodeControlsEnabled(); });
-    // Visual stage: Use Settings only restores the local control defaults.
+        [this](int) {
+            updateDecodeControlsEnabled();
+            if (!updating_) emitEffect();
+        });
+    connect(quality, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (!updating_) emitEffect();
+    });
+    for (auto* box : findChildren<QDoubleSpinBox*>()) {
+        connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) {
+            if (!updating_) emitEffect();
+        });
+    }
+    for (auto* check : findChildren<QCheckBox*>()) {
+        connect(check, &QCheckBox::toggled, this, [this](bool) {
+            if (!updating_) emitEffect();
+        });
+    }
+    connect(use_changes, &QPushButton::clicked, this, [this] { emitEffect(); });
     connect(use_settings, &QPushButton::clicked, this, [this] { restoreDefaults(); });
     updateDecodeControlsEnabled();
+}
+
+void CameraRawPage::setEffectChangedHandler(
+    std::function<void(const creative_suite::effects::EffectInstance&)> on_changed) {
+    on_changed_ = std::move(on_changed);
+}
+
+void CameraRawPage::setEffect(const creative_suite::effects::EffectInstance& effect) {
+    if (effect.id != "video.camera_raw") return;
+    updating_ = true;
+    auto set_spin = [this](const char* name, double value) {
+        if (auto* box = findChild<QDoubleSpinBox*>(QLatin1String(name))) {
+            const QSignalBlocker blocker(box);
+            box->setValue(value);
+        }
+    };
+    auto set_combo = [this](const char* name, int idx) {
+        if (auto* combo = findChild<QComboBox*>(QLatin1String(name))) {
+            const QSignalBlocker blocker(combo);
+            combo->setCurrentIndex(idx);
+        }
+    };
+    auto set_check = [this](const char* name, bool checked) {
+        if (auto* check = findChild<QCheckBox*>(QLatin1String(name))) {
+            const QSignalBlocker blocker(check);
+            check->setChecked(checked);
+        }
+    };
+    using creative_suite::effects::parameterValue;
+    set_combo("colorCameraRawDecodeQuality", static_cast<int>(std::lround(parameterValue(effect, "decode_quality"))));
+    set_combo("colorCameraRawDecodeUsing", static_cast<int>(std::lround(parameterValue(effect, "decode_using"))));
+    set_spin("colorCameraRawLift", parameterValue(effect, "lift"));
+    set_spin("colorCameraRawGain", parameterValue(effect, "gain"));
+    set_spin("colorCameraRawContrast", parameterValue(effect, "contrast"));
+    set_check("colorCameraRawMonochrome", parameterValue(effect, "monochrome") >= 0.5);
+    set_check("colorCameraRawLogProfile", parameterValue(effect, "log_profile") >= 0.5);
+    set_spin("colorCameraRawColorTemp", parameterValue(effect, "color_temp"));
+    set_spin("colorCameraRawTint", parameterValue(effect, "tint"));
+    set_spin("colorCameraRawExposure", parameterValue(effect, "exposure"));
+    set_spin("colorCameraRawSharpness", parameterValue(effect, "sharpness"));
+    set_spin("colorCameraRawHighlights", parameterValue(effect, "highlights"));
+    set_spin("colorCameraRawFinetuneRed", parameterValue(effect, "finetune_r"));
+    set_spin("colorCameraRawFinetuneGreen", parameterValue(effect, "finetune_g"));
+    set_spin("colorCameraRawFinetuneBlue", parameterValue(effect, "finetune_b"));
+    set_spin("colorCameraRawShadows", parameterValue(effect, "shadows"));
+    set_spin("colorCameraRawColorBoost", parameterValue(effect, "color_boost"));
+    set_spin("colorCameraRawSaturation", parameterValue(effect, "saturation"));
+    set_spin("colorCameraRawMidtoneDetail", parameterValue(effect, "midtone_detail"));
+    updateDecodeControlsEnabled();
+    updating_ = false;
+}
+
+void CameraRawPage::emitEffect() {
+    if (!on_changed_) return;
+    auto val = [this](const char* name, double fallback) {
+        if (auto* box = findChild<QDoubleSpinBox*>(QLatin1String(name))) return box->value();
+        return fallback;
+    };
+    auto idx = [this](const char* name) {
+        if (auto* combo = findChild<QComboBox*>(QLatin1String(name))) return static_cast<double>(combo->currentIndex());
+        return 0.0;
+    };
+    auto chk = [this](const char* name) {
+        if (auto* check = findChild<QCheckBox*>(QLatin1String(name))) return check->isChecked() ? 1.0 : 0.0;
+        return 0.0;
+    };
+    auto eff = creative_suite::effects::makeDefaultInstance("video.camera_raw");
+    auto set = [&](std::string_view key, double v) {
+        (void)creative_suite::effects::setParameterValue(eff, key, v);
+    };
+    set("decode_quality", idx("colorCameraRawDecodeQuality"));
+    set("decode_using", idx("colorCameraRawDecodeUsing"));
+    set("lift", val("colorCameraRawLift", 0.0));
+    set("gain", val("colorCameraRawGain", 0.0));
+    set("contrast", val("colorCameraRawContrast", 0.0));
+    set("monochrome", chk("colorCameraRawMonochrome"));
+    set("log_profile", chk("colorCameraRawLogProfile"));
+    set("color_temp", val("colorCameraRawColorTemp", 2000.0));
+    set("tint", val("colorCameraRawTint", 0.0));
+    set("exposure", val("colorCameraRawExposure", 160.0));
+    set("sharpness", val("colorCameraRawSharpness", 10.0));
+    set("highlights", val("colorCameraRawHighlights", 0.0));
+    set("finetune_r", val("colorCameraRawFinetuneRed", 100.0));
+    set("finetune_g", val("colorCameraRawFinetuneGreen", 100.0));
+    set("finetune_b", val("colorCameraRawFinetuneBlue", 50.0));
+    set("shadows", val("colorCameraRawShadows", 0.0));
+    set("color_boost", val("colorCameraRawColorBoost", 0.0));
+    set("saturation", val("colorCameraRawSaturation", 0.0));
+    set("midtone_detail", val("colorCameraRawMidtoneDetail", 0.0));
+    on_changed_(eff);
 }
 
 void CameraRawPage::setCameraFormat(const QString& text) {
@@ -174,10 +283,14 @@ void CameraRawPage::setCameraFormat(const QString& text) {
 }
 
 void CameraRawPage::restoreDefaults() {
+    updating_ = true;
     for (auto* box : findChildren<QDoubleSpinBox*>())
         box->setValue(box->property("defaultValue").toDouble());
     for (auto* combo : findChildren<QComboBox*>()) combo->setCurrentIndex(0);
     for (auto* check : findChildren<QCheckBox*>()) check->setChecked(false);
+    updateDecodeControlsEnabled();
+    updating_ = false;
+    emitEffect();
 }
 
 void CameraRawPage::updateDecodeControlsEnabled() {

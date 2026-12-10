@@ -38,6 +38,8 @@ target_compile_features(creative-suite-animation PUBLIC cxx_std_20)
 
 add_library(creative-suite-effects STATIC
     effects/src/effects.cpp
+    effects/src/color_panel_effects.cpp
+    effects/src/color_panel_effects.h
     effects/src/color_curves.cpp
     effects/src/gaussian_blur.cpp
     effects/src/drop_shadow.cpp

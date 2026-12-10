@@ -194,7 +194,23 @@ ColorMatchPage::ColorMatchPage(QWidget* parent) : QWidget(parent) {
         [paintChart](int) { paintChart(); });
     connect(white_enabled, &QCheckBox::toggled, white, &QWidget::setEnabled);
     connect(reset, &QPushButton::clicked, this, [this] { restoreDefaults(); });
+    connect(match, &QPushButton::clicked, this, [this] {
+        if (!on_match_) return;
+        MatchRequest req;
+        if (auto* c = findChild<QComboBox*>("colorColorMatchPreset")) req.preset_index = c->currentIndex();
+        if (auto* c = findChild<QComboBox*>("colorColorMatchSourceGamma")) req.source_gamma_index = c->currentIndex();
+        if (auto* c = findChild<QComboBox*>("colorColorMatchTargetGamma")) req.target_gamma_index = c->currentIndex();
+        if (auto* c = findChild<QComboBox*>("colorColorMatchTargetColorSpace")) req.target_color_space_index = c->currentIndex();
+        if (auto* s = findChild<QSpinBox*>("colorColorMatchTemperature")) req.color_temp_kelvin = s->value();
+        if (auto* b = findChild<QCheckBox*>("colorColorMatchWhiteLevelEnabled")) req.use_white_level = b->isChecked();
+        if (auto* d = findChild<QDoubleSpinBox*>("colorColorMatchWhiteLevel")) req.white_level = d->value();
+        on_match_(req);
+    });
     paintChart();
+}
+
+void ColorMatchPage::setMatchRequestedHandler(std::function<void(const MatchRequest&)> on_match) {
+    on_match_ = std::move(on_match);
 }
 
 void ColorMatchPage::restoreDefaults() {

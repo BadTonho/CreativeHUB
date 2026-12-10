@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QVBoxLayout>
 
@@ -218,16 +219,24 @@ RgbMixerPage::RgbMixerPage(QWidget* parent) : QWidget(parent) {
     // Footer: route shortcuts on the left, options on the right.
     auto* footer = new QHBoxLayout;
     footer->setSpacing(8);
-    const struct { const char* object; const char* label; const char* from; const char* to; } routes[] = {
-        {"colorRgbMixerRouteRedGreenButton", "Red to Green", "#d9423f", "#3fbf5a"},
-        {"colorRgbMixerRouteGreenBlueButton", "Green to Blue", "#3fbf5a", "#4a5fd9"},
-        {"colorRgbMixerRouteBlueRedButton", "Blue to Red", "#4a5fd9", "#d9423f"},
+    const struct {
+        const char* object; const char* label; const char* from; const char* to;
+        const char* first_out; const char* second_out;
+    } routes[] = {
+        {"colorRgbMixerRouteRedGreenButton", "Red to Green", "#d9423f", "#3fbf5a", "Red", "Green"},
+        {"colorRgbMixerRouteGreenBlueButton", "Green to Blue", "#3fbf5a", "#4a5fd9", "Green", "Blue"},
+        {"colorRgbMixerRouteBlueRedButton", "Blue to Red", "#4a5fd9", "#d9423f", "Blue", "Red"},
     };
     for (const auto& route : routes) {
         auto* pill = new RoutePill(QLatin1String(route.from), QLatin1String(route.to), this);
         pill->setObjectName(QLatin1String(route.object));
         pill->setAccessibleName(tr(route.label));
         pill->setToolTip(tr(route.label));
+        const QString first_out = QLatin1String(route.first_out);
+        const QString second_out = QLatin1String(route.second_out);
+        connect(pill, &QPushButton::clicked, this, [this, first_out, second_out] {
+            swapOutputs(first_out, second_out);
+        });
         footer->addWidget(pill);
     }
     footer->addStretch();
@@ -241,15 +250,112 @@ RgbMixerPage::RgbMixerPage(QWidget* parent) : QWidget(parent) {
     root->addLayout(footer);
 
     connect(reset_all, &QPushButton::clicked, this, [this] { restoreDefaults(); });
+
+    for (auto* box : findChildren<QDoubleSpinBox*>()) {
+        connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) {
+            if (!updating_) emitEffect();
+        });
+    }
+    connect(monochrome, &QCheckBox::toggled, this, [this](bool) {
+        if (!updating_) emitEffect();
+    });
+    connect(preserve, &QCheckBox::toggled, this, [this](bool) {
+        if (!updating_) emitEffect();
+    });
+}
+
+void RgbMixerPage::setEffectChangedHandler(
+    std::function<void(const creative_suite::effects::EffectInstance&)> on_changed) {
+    on_changed_ = std::move(on_changed);
+}
+
+void RgbMixerPage::setEffect(const creative_suite::effects::EffectInstance& effect) {
+    if (effect.id != "video.rgb_mixer") return;
+    updating_ = true;
+    auto set_weight = [this](const QString& suffix, double value) {
+        if (auto* box = findChild<QDoubleSpinBox*>(QStringLiteral("colorRgbMixer%1Value").arg(suffix))) {
+            const QSignalBlocker blocker(box);
+            box->setValue(value);
+        }
+        if (auto* slider = findChild<QSlider*>(QStringLiteral("colorRgbMixer%1Slider").arg(suffix))) {
+            const QSignalBlocker blocker(slider);
+            slider->setValue(static_cast<int>(std::lround(value * kSliderScale)));
+        }
+    };
+    using creative_suite::effects::parameterValue;
+    set_weight(QStringLiteral("RedOutputR"), parameterValue(effect, "rr"));
+    set_weight(QStringLiteral("RedOutputG"), parameterValue(effect, "rg"));
+    set_weight(QStringLiteral("RedOutputB"), parameterValue(effect, "rb"));
+    set_weight(QStringLiteral("GreenOutputR"), parameterValue(effect, "gr"));
+    set_weight(QStringLiteral("GreenOutputG"), parameterValue(effect, "gg"));
+    set_weight(QStringLiteral("GreenOutputB"), parameterValue(effect, "gb"));
+    set_weight(QStringLiteral("BlueOutputR"), parameterValue(effect, "br"));
+    set_weight(QStringLiteral("BlueOutputG"), parameterValue(effect, "bg"));
+    set_weight(QStringLiteral("BlueOutputB"), parameterValue(effect, "bb"));
+    if (auto* mono = findChild<QCheckBox*>("colorRgbMixerMonochrome")) {
+        const QSignalBlocker blocker(mono);
+        mono->setChecked(parameterValue(effect, "monochrome") >= 0.5);
+    }
+    if (auto* pres = findChild<QCheckBox*>("colorRgbMixerPreserveLuminance")) {
+        const QSignalBlocker blocker(pres);
+        pres->setChecked(parameterValue(effect, "preserve_luminance") >= 0.5);
+    }
+    updating_ = false;
+}
+
+void RgbMixerPage::swapOutputs(const QString& first_output, const QString& second_output) {
+    updating_ = true;
+    for (const char* ch : {"R", "G", "B"}) {
+        const QString c = QLatin1String(ch);
+        auto* a = findChild<QDoubleSpinBox*>(QStringLiteral("colorRgbMixer%1Output%2Value").arg(first_output, c));
+        auto* b = findChild<QDoubleSpinBox*>(QStringLiteral("colorRgbMixer%1Output%2Value").arg(second_output, c));
+        if (a && b) {
+            const double va = a->value();
+            const double vb = b->value();
+            a->setValue(vb);
+            b->setValue(va);
+        }
+    }
+    updating_ = false;
+    emitEffect();
+}
+
+void RgbMixerPage::emitEffect() {
+    if (!on_changed_) return;
+    auto val = [this](const char* name, double fallback) {
+        if (auto* box = findChild<QDoubleSpinBox*>(QLatin1String(name))) return box->value();
+        return fallback;
+    };
+    auto eff = creative_suite::effects::makeDefaultInstance("video.rgb_mixer");
+    auto set = [&](std::string_view key, double v) {
+        (void)creative_suite::effects::setParameterValue(eff, key, v);
+    };
+    set("rr", val("colorRgbMixerRedOutputRValue", 1.0));
+    set("rg", val("colorRgbMixerRedOutputGValue", 0.0));
+    set("rb", val("colorRgbMixerRedOutputBValue", 0.0));
+    set("gr", val("colorRgbMixerGreenOutputRValue", 0.0));
+    set("gg", val("colorRgbMixerGreenOutputGValue", 1.0));
+    set("gb", val("colorRgbMixerGreenOutputBValue", 0.0));
+    set("br", val("colorRgbMixerBlueOutputRValue", 0.0));
+    set("bg", val("colorRgbMixerBlueOutputGValue", 0.0));
+    set("bb", val("colorRgbMixerBlueOutputBValue", 1.0));
+    if (auto* mono = findChild<QCheckBox*>("colorRgbMixerMonochrome"))
+        set("monochrome", mono->isChecked() ? 1.0 : 0.0);
+    if (auto* pres = findChild<QCheckBox*>("colorRgbMixerPreserveLuminance"))
+        set("preserve_luminance", pres->isChecked() ? 1.0 : 0.0);
+    on_changed_(eff);
 }
 
 void RgbMixerPage::restoreDefaults() {
+    updating_ = true;
     for (auto* box : findChildren<QDoubleSpinBox*>())
         box->setValue(box->property("defaultValue").toDouble());
     if (auto* monochrome = findChild<QCheckBox*>("colorRgbMixerMonochrome"))
         monochrome->setChecked(false);
     if (auto* preserve = findChild<QCheckBox*>("colorRgbMixerPreserveLuminance"))
         preserve->setChecked(true);
+    updating_ = false;
+    emitEffect();
 }
 
 }  // namespace ui

@@ -35,11 +35,17 @@ class PreviewWidget;
 namespace ui {
 
 class BlurPage;
+class CameraRawPage;
+class ColorMatchPage;
 class ColorSlicePage;
 class CurvesPage;
+class HdrWheelsPage;
 class InputSizingPage;
 class KeyPage;
+class MotionEffectsPage;
+class PrimariesBarsPage;
 class QualifierPage;
+class RgbMixerPage;
 class TrackerPage;
 class WindowPage;
 
@@ -275,9 +281,18 @@ private:
     double power_window_confidence_ = 0.0;
 
     void syncSizingDockPages();
+    void syncMotionDockPages();
+    void applyAutoBalance();
     void upsertEffectNode(const creative_suite::effects::EffectInstance& effect);
     std::optional<color::NodeId> ensureCurvesNode(color::Graph& graph);
     std::optional<color::NodeId> targetWindowNode() const;
+
+    QPointer<CameraRawPage> camera_raw_page_;
+    QPointer<ColorMatchPage> color_match_page_;
+    QPointer<PrimariesBarsPage> primaries_bars_page_;
+    QPointer<HdrWheelsPage> hdr_wheels_page_;
+    QPointer<RgbMixerPage> rgb_mixer_page_;
+    QPointer<MotionEffectsPage> motion_effects_page_;
 
     QPointer<CurvesPage> curves_page_;
     QPointer<ColorSlicePage> color_slice_page_;

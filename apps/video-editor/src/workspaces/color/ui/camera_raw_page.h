@@ -1,6 +1,10 @@
 #pragma once
 
+#include <creative_suite/effects/effects.h>
+
 #include <QWidget>
+
+#include <functional>
 
 class QLabel;
 
@@ -8,14 +12,16 @@ namespace ui {
 
 // Camera Raw page of the Color workspace's Motion Effects dock.
 //
-// Stage 1 (visual only): the controls hold local state and change no image,
-// effect parameter or project data. Raw-source detection, decoding and
-// persistence are not implemented; see docs/video-editor/features/
-// COLOR_PANELS_DOCK.md. Control defaults are exposed through the object names
-// documented there ("colorCameraRaw*").
+// Stage 2: wired to video.camera_raw when a handler is attached; standalone
+// instances keep local Stage 1 defaults. Control object names are
+// "colorCameraRaw*".
 class CameraRawPage final : public QWidget {
 public:
     explicit CameraRawPage(QWidget* parent = nullptr);
+
+    void setEffectChangedHandler(
+        std::function<void(const creative_suite::effects::EffectInstance&)> on_changed);
+    void setEffect(const creative_suite::effects::EffectInstance& effect);
 
     // Text for the detected camera format shown in the page header. Empty
     // when no raw source is selected.
@@ -26,8 +32,11 @@ public:
 
 private:
     void updateDecodeControlsEnabled();
+    void emitEffect();
 
+    bool updating_ = false;
     QLabel* camera_format_ = nullptr;
+    std::function<void(const creative_suite::effects::EffectInstance&)> on_changed_;
 };
 
 }  // namespace ui

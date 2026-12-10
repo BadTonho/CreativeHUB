@@ -1,13 +1,14 @@
 # Color Panels Dock
 
-Status: **Stage 1 (visual only) is implemented for pages 1 (Camera Raw), 2 (Color Match),
-3 (Primaries - Color Bars), 4 (High Dynamic Range - Color Wheels), 5 (RGB Mixer)
-and 6 (Motion Effects). All six pages are visual only; none edits an image, grade or
-project.**
-The pages described below are not implemented. Control names, ranges and
-defaults are taken from the maintainer's layout reference screenshots and are
-proposals until implemented and recorded as decisions. Behavior marked
-*Pending* has not been decided.
+[Português (pt-BR)](COLOR_PANELS_DOCK.pt-BR.md) · English is authoritative if the versions differ.
+
+Status: **Stage 2 (functional) is implemented for all six pages of the Motion Effects dock:
+1 (Camera Raw), 2 (Color Match), 3 (Primaries - Color Bars), 4 (High Dynamic Range - Color Wheels),
+5 (RGB Mixer), and 6 (Motion Effects).**
+Each page is wired to `color::Graph` and `libs/effects` with live preview, Undo/Redo
+integration, `.csp` persistence (via generic `EffectInstance` parameters), and regression
+coverage in `color_workspace_test`. Native vendor RAW decoding and multi-frame look-ahead
+for Temporal NR remain future extensions noted below.
 
 ## Scope and staging
 
@@ -48,12 +49,12 @@ Rules that apply to every page:
 
 | Button | Page title | Purpose | Engine today |
 | --- | --- | --- | --- |
-| 1 | Camera Raw | Decode and develop camera raw footage | None |
-| 2 | Color Match | Match footage to a color chart | None |
-| 3 | Primaries - Color Bars | Lift/Gamma/Gain/Offset with bar sliders | Partly: `video.primary_grade` |
-| 4 | High Dynamic Range - Color Wheels | Zone-based wheels for wide-range footage | None |
-| 5 | RGB Mixer | Mix input channels into each output channel | None |
-| 6 | Motion Effects | Temporal and spatial noise reduction, motion blur | None |
+| 1 | Camera Raw | Pre-grade develop controls (exposure, Kelvin WB, shadows/highlights, detail) | `video.camera_raw` (CPU) |
+| 2 | Color Match | Match current frame to chart/gamma/temperature target | Samples frame → `video.primary_grade` |
+| 3 | Primaries - Color Bars | Lift/Gamma/Gain/Offset with bar sliders | `video.primary_grade` (CPU, OpenGL, Vulkan) |
+| 4 | High Dynamic Range - Color Wheels | Zone-based wheels for wide-range footage | `video.hdr_wheels` (CPU) |
+| 5 | RGB Mixer | 3×3 channel mix matrix, Monochrome, Preserve Luminance | `video.rgb_mixer` (CPU) |
+| 6 | Motion Effects | Spatial NR, adaptive Temporal NR fallback, and Motion Blur | `video.motion_effects` (CPU) |
 
 ## 1. Camera Raw
 

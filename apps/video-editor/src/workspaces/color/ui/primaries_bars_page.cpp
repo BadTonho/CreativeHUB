@@ -9,9 +9,11 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 
 namespace ui {
@@ -152,8 +154,12 @@ PrimariesBarsPage::PrimariesBarsPage(QWidget* parent) : QWidget(parent) {
     // Top row: auto balance, picker and the global controls.
     auto* top = new QHBoxLayout;
     top->setSpacing(10);
-    top->addWidget(makeIconButton(this, QStringLiteral("A"),
-        QStringLiteral("colorPrimariesBarsAutoButton"), tr("Auto balance")));
+    auto* auto_btn = makeIconButton(this, QStringLiteral("A"),
+        QStringLiteral("colorPrimariesBarsAutoButton"), tr("Auto balance"));
+    top->addWidget(auto_btn);
+    connect(auto_btn, &QPushButton::clicked, this, [this] {
+        if (on_auto_balance_) on_auto_balance_();
+    });
     top->addWidget(makeIconButton(this, QStringLiteral("⌖"),
         QStringLiteral("colorPrimariesBarsPickButton"), tr("Pick white point")));
     top->addStretch();
@@ -286,13 +292,126 @@ PrimariesBarsPage::PrimariesBarsPage(QWidget* parent) : QWidget(parent) {
     root->addLayout(bottom);
 
     connect(reset_all, &QPushButton::clicked, this, [this] { restoreDefaults(); });
+
+    for (auto* box : findChildren<QDoubleSpinBox*>()) {
+        connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) {
+            if (!updating_) emitEffect();
+        });
+    }
+}
+
+void PrimariesBarsPage::setEffectChangedHandler(
+    std::function<void(const creative_suite::effects::EffectInstance&)> on_changed) {
+    on_changed_ = std::move(on_changed);
+}
+
+void PrimariesBarsPage::setAutoBalanceHandler(std::function<void()> on_auto_balance) {
+    on_auto_balance_ = std::move(on_auto_balance);
+}
+
+void PrimariesBarsPage::setEffect(const creative_suite::effects::EffectInstance& effect) {
+    if (effect.id != "video.primary_grade" || emitting_) return;
+    updating_ = true;
+    auto set_spin = [this](const char* name, double value) {
+        if (auto* box = findChild<QDoubleSpinBox*>(QLatin1String(name))) {
+            const QSignalBlocker blocker(box);
+            box->setValue(value);
+            if (QString::fromLatin1(name).endsWith(QStringLiteral("Value"))) {
+                QString slider_name = QString::fromLatin1(name);
+                slider_name.chop(5);
+                slider_name += QStringLiteral("Slider");
+                if (auto* slider = findChild<QSlider*>(slider_name)) {
+                    const QSignalBlocker sb(slider);
+                    slider->setValue(static_cast<int>(std::lround(value * kSliderScale)));
+                }
+            }
+        }
+    };
+    auto gamma_to_ui = [](double engine_gamma) {
+        return engine_gamma >= 100.0 ? (engine_gamma - 100.0) / 300.0
+                                     : (engine_gamma - 100.0) / 75.0;
+    };
+    using creative_suite::effects::parameterValue;
+    set_spin("colorPrimariesBarsLiftYValue", 0.0);
+    set_spin("colorPrimariesBarsLiftRValue", parameterValue(effect, "lift_red") / 100.0);
+    set_spin("colorPrimariesBarsLiftGValue", parameterValue(effect, "lift_green") / 100.0);
+    set_spin("colorPrimariesBarsLiftBValue", parameterValue(effect, "lift_blue") / 100.0);
+
+    set_spin("colorPrimariesBarsGammaYValue", 0.0);
+    set_spin("colorPrimariesBarsGammaRValue", gamma_to_ui(parameterValue(effect, "gamma_red")));
+    set_spin("colorPrimariesBarsGammaGValue", gamma_to_ui(parameterValue(effect, "gamma_green")));
+    set_spin("colorPrimariesBarsGammaBValue", gamma_to_ui(parameterValue(effect, "gamma_blue")));
+
+    set_spin("colorPrimariesBarsGainYValue", 1.0);
+    set_spin("colorPrimariesBarsGainRValue", parameterValue(effect, "red_gain") / 100.0);
+    set_spin("colorPrimariesBarsGainGValue", parameterValue(effect, "green_gain") / 100.0);
+    set_spin("colorPrimariesBarsGainBValue", parameterValue(effect, "blue_gain") / 100.0);
+
+    set_spin("colorPrimariesBarsOffsetRValue", 25.0 + parameterValue(effect, "offset_red") / 4.0);
+    set_spin("colorPrimariesBarsOffsetGValue", 25.0 + parameterValue(effect, "offset_green") / 4.0);
+    set_spin("colorPrimariesBarsOffsetBValue", 25.0 + parameterValue(effect, "offset_blue") / 4.0);
+
+    set_spin("colorPrimariesBarsContrast", parameterValue(effect, "contrast") / 100.0);
+    set_spin("colorPrimariesBarsPivot", parameterValue(effect, "pivot") / 100.0);
+    set_spin("colorPrimariesBarsTemp", parameterValue(effect, "temperature") * 40.0);
+    set_spin("colorPrimariesBarsTint", parameterValue(effect, "tint"));
+    set_spin("colorPrimariesBarsSat", parameterValue(effect, "saturation") / 2.0);
+    updating_ = false;
+}
+
+void PrimariesBarsPage::emitEffect() {
+    if (!on_changed_) return;
+    auto val = [this](const char* name, double fallback) {
+        if (auto* box = findChild<QDoubleSpinBox*>(QLatin1String(name))) return box->value();
+        return fallback;
+    };
+    auto ui_to_gamma = [](double ui_val) {
+        const double v = std::clamp(ui_val, -1.0, 1.0);
+        return v >= 0.0 ? 100.0 + v * 300.0 : 100.0 + v * 75.0;
+    };
+    auto eff = creative_suite::effects::makeDefaultInstance("video.primary_grade");
+    auto set = [&](std::string_view key, double v) {
+        (void)creative_suite::effects::setParameterValue(eff, key, v);
+    };
+
+    const double lift_y = val("colorPrimariesBarsLiftYValue", 0.0);
+    set("lift_red", std::clamp((val("colorPrimariesBarsLiftRValue", 0.0) + lift_y) * 100.0, -100.0, 100.0));
+    set("lift_green", std::clamp((val("colorPrimariesBarsLiftGValue", 0.0) + lift_y) * 100.0, -100.0, 100.0));
+    set("lift_blue", std::clamp((val("colorPrimariesBarsLiftBValue", 0.0) + lift_y) * 100.0, -100.0, 100.0));
+
+    const double gamma_y = val("colorPrimariesBarsGammaYValue", 0.0);
+    set("gamma_red", ui_to_gamma(val("colorPrimariesBarsGammaRValue", 0.0) + gamma_y));
+    set("gamma_green", ui_to_gamma(val("colorPrimariesBarsGammaGValue", 0.0) + gamma_y));
+    set("gamma_blue", ui_to_gamma(val("colorPrimariesBarsGammaBValue", 0.0) + gamma_y));
+
+    const double gain_y = val("colorPrimariesBarsGainYValue", 1.0);
+    set("red_gain", std::clamp(val("colorPrimariesBarsGainRValue", 1.0) * gain_y * 100.0, 0.0, 200.0));
+    set("green_gain", std::clamp(val("colorPrimariesBarsGainGValue", 1.0) * gain_y * 100.0, 0.0, 200.0));
+    set("blue_gain", std::clamp(val("colorPrimariesBarsGainBValue", 1.0) * gain_y * 100.0, 0.0, 200.0));
+
+    set("offset_red", std::clamp((val("colorPrimariesBarsOffsetRValue", 25.0) - 25.0) * 4.0, -100.0, 100.0));
+    set("offset_green", std::clamp((val("colorPrimariesBarsOffsetGValue", 25.0) - 25.0) * 4.0, -100.0, 100.0));
+    set("offset_blue", std::clamp((val("colorPrimariesBarsOffsetBValue", 25.0) - 25.0) * 4.0, -100.0, 100.0));
+
+    set("contrast", std::clamp(val("colorPrimariesBarsContrast", 1.0) * 100.0, 0.0, 200.0));
+    set("pivot", std::clamp(val("colorPrimariesBarsPivot", 0.435) * 100.0, 0.0, 100.0));
+    set("temperature", std::clamp(val("colorPrimariesBarsTemp", 0.0) / 40.0, -100.0, 100.0));
+    set("tint", std::clamp(val("colorPrimariesBarsTint", 0.0), -100.0, 100.0));
+    set("saturation", std::clamp(val("colorPrimariesBarsSat", 50.0) * 2.0, 0.0, 200.0));
+
+    emitting_ = true;
+    on_changed_(eff);
+    emitting_ = false;
 }
 
 void PrimariesBarsPage::restoreDefaults() {
+    updating_ = true;
     for (auto* box : findChildren<QDoubleSpinBox*>())
         box->setValue(box->property("defaultValue").toDouble());
     for (auto* strip : findChildren<QSlider*>(QRegularExpression(QStringLiteral("MasterStrip$"))))
         strip->setValue(0);
+    updating_ = false;
+    emitEffect();
 }
 
 }  // namespace ui

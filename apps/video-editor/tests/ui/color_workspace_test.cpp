@@ -2395,6 +2395,146 @@ int main(int argc, char** argv) {
                     require(has_blur, "Editing BlurPage must insert/update a video.color_blur node in ColorWorkspace.");
                 }
             }
+
+            // Motion Effects (left dock) Stage 2 pixel-level evaluation tests.
+            {
+                // 1. video.rgb_mixer: identity passthrough, channel swap, monochrome.
+                auto mixer_id = creative_suite::effects::makeDefaultInstance("video.rgb_mixer");
+                auto f_id = test_frame;
+                require(creative_suite::effects::applyStack(f_id, std::span{&mixer_id, 1}) &&
+                            f_id.rgba_pixels == test_frame.rgba_pixels,
+                        "video.rgb_mixer defaults must be an exact identity passthrough.");
+
+                auto mixer_swap = creative_suite::effects::makeDefaultInstance("video.rgb_mixer");
+                require(creative_suite::effects::setParameterValue(mixer_swap, "rr", 0.0) &&
+                            creative_suite::effects::setParameterValue(mixer_swap, "rg", 1.0) &&
+                            creative_suite::effects::setParameterValue(mixer_swap, "gr", 1.0) &&
+                            creative_suite::effects::setParameterValue(mixer_swap, "gg", 0.0) &&
+                            creative_suite::effects::setParameterValue(mixer_swap, "preserve_luminance", 0.0),
+                        "video.rgb_mixer must accept matrix and preserve_luminance parameters.");
+                auto f_swap = test_frame;
+                require(creative_suite::effects::applyStack(f_swap, std::span{&mixer_swap, 1}) &&
+                            f_swap.rgba_pixels[0] == 80 && f_swap.rgba_pixels[1] == 220,
+                        "video.rgb_mixer must swap R and G channels when configured.");
+
+                auto mixer_mono = creative_suite::effects::makeDefaultInstance("video.rgb_mixer");
+                require(creative_suite::effects::setParameterValue(mixer_mono, "monochrome", 1.0),
+                        "video.rgb_mixer must accept monochrome parameter.");
+                auto f_mono = test_frame;
+                require(creative_suite::effects::applyStack(f_mono, std::span{&mixer_mono, 1}) &&
+                            f_mono.rgba_pixels[0] == f_mono.rgba_pixels[1] &&
+                            f_mono.rgba_pixels[1] == f_mono.rgba_pixels[2],
+                        "video.rgb_mixer monochrome mode must produce equal RGB channels.");
+
+                // 2. video.hdr_wheels: identity passthrough and exposure increase.
+                auto hdr_id = creative_suite::effects::makeDefaultInstance("video.hdr_wheels");
+                auto f_hdr_id = test_frame;
+                require(creative_suite::effects::applyStack(f_hdr_id, std::span{&hdr_id, 1}) &&
+                            f_hdr_id.rgba_pixels == test_frame.rgba_pixels,
+                        "video.hdr_wheels defaults must be an exact identity passthrough.");
+
+                auto hdr_exp = creative_suite::effects::makeDefaultInstance("video.hdr_wheels");
+                require(creative_suite::effects::setParameterValue(hdr_exp, "global_exp", 1.5),
+                        "video.hdr_wheels must accept global_exp parameter.");
+                auto f_hdr_exp = test_frame;
+                require(creative_suite::effects::applyStack(f_hdr_exp, std::span{&hdr_exp, 1}) &&
+                            f_hdr_exp.rgba_pixels[1] > test_frame.rgba_pixels[1],
+                        "video.hdr_wheels positive global exposure must brighten pixels.");
+
+                // 3. video.camera_raw: identity passthrough, exposure, and monochrome decode.
+                auto raw_id = creative_suite::effects::makeDefaultInstance("video.camera_raw");
+                auto f_raw_id = test_frame;
+                require(creative_suite::effects::applyStack(f_raw_id, std::span{&raw_id, 1}) &&
+                            f_raw_id.rgba_pixels == test_frame.rgba_pixels,
+                        "video.camera_raw documented defaults must be an exact identity passthrough.");
+
+                auto raw_mod = creative_suite::effects::makeDefaultInstance("video.camera_raw");
+                require(creative_suite::effects::setParameterValue(raw_mod, "decode_using", 1.0) &&
+                            creative_suite::effects::setParameterValue(raw_mod, "monochrome", 1.0),
+                        "video.camera_raw must accept decode_using and monochrome parameters.");
+                auto f_raw_mod = test_frame;
+                require(creative_suite::effects::applyStack(f_raw_mod, std::span{&raw_mod, 1}) &&
+                            f_raw_mod.rgba_pixels[0] == f_raw_mod.rgba_pixels[1] &&
+                            f_raw_mod.rgba_pixels[1] == f_raw_mod.rgba_pixels[2],
+                        "video.camera_raw monochrome decode must produce equal RGB channels.");
+
+                // 4. video.motion_effects: identity passthrough, spatial NR and motion blur.
+                auto mot_id = creative_suite::effects::makeDefaultInstance("video.motion_effects");
+                auto f_mot_id = test_frame;
+                require(creative_suite::effects::applyStack(f_mot_id, std::span{&mot_id, 1}) &&
+                            f_mot_id.rgba_pixels == test_frame.rgba_pixels,
+                        "video.motion_effects defaults must be an exact identity passthrough.");
+
+                auto mot_mb = creative_suite::effects::makeDefaultInstance("video.motion_effects");
+                require(creative_suite::effects::setParameterValue(mot_mb, "motion_blur", 30.0),
+                        "video.motion_effects must accept motion_blur parameter.");
+                auto f_mot_mb = test_frame;
+                require(creative_suite::effects::applyStack(f_mot_mb, std::span{&mot_mb, 1}) &&
+                            f_mot_mb.rgba_pixels != test_frame.rgba_pixels,
+                        "video.motion_effects motion blur must smooth edges.");
+            }
+
+            // Motion Effects (left dock) Stage 2 UI -> color::Graph wiring tests.
+            auto find_graph_effect = [&graph](std::string_view id) -> const creative_suite::effects::EffectInstance* {
+                for (const auto& n : graph.nodes) {
+                    if (n.type == color::NodeType::Effect && n.effect && n.effect->id == id) {
+                        return &(*n.effect);
+                    }
+                }
+                return nullptr;
+            };
+            // Camera Raw -> video.camera_raw
+            workspace.findChild<QPushButton*>("colorToolButton1")->click();
+            if (auto* exp_box = workspace.findChild<QDoubleSpinBox*>("colorCameraRawExposure")) {
+                exp_box->setValue(320.0);
+                const auto* eff = find_graph_effect("video.camera_raw");
+                require(eff && qFuzzyCompare(creative_suite::effects::parameterValue(*eff, "exposure"), 320.0),
+                        "Editing CameraRawPage must upsert video.camera_raw in ColorWorkspace.");
+            }
+            // Color Match -> video.primary_grade
+            workspace.findChild<QPushButton*>("colorToolButton2")->click();
+            if (auto* temp_box = workspace.findChild<QSpinBox*>("colorColorMatchTemperature")) {
+                temp_box->setValue(7300);
+                workspace.findChild<QPushButton*>("colorColorMatchMatchButton")->click();
+                const auto* eff = find_graph_effect("video.primary_grade");
+                require(eff && creative_suite::effects::parameterValue(*eff, "temperature") > 5.0,
+                        "Clicking Color Match must upsert video.primary_grade with computed temperature.");
+            }
+            // Primaries - Color Bars -> video.primary_grade
+            workspace.findChild<QPushButton*>("colorToolButton3")->click();
+            if (auto* cont_box = workspace.findChild<QDoubleSpinBox*>("colorPrimariesBarsContrast")) {
+                cont_box->setValue(1.4);
+                const auto* eff = find_graph_effect("video.primary_grade");
+                require(eff && qFuzzyCompare(creative_suite::effects::parameterValue(*eff, "contrast"), 140.0),
+                        "Editing PrimariesBarsPage must update video.primary_grade in ColorWorkspace.");
+            }
+            // HDR Color Wheels -> video.hdr_wheels
+            workspace.findChild<QPushButton*>("colorToolButton4")->click();
+            if (auto* hdr_exp = workspace.findChild<QDoubleSpinBox*>("colorHdrWheelsGlobalExp")) {
+                hdr_exp->setValue(1.2);
+                const auto* eff = find_graph_effect("video.hdr_wheels");
+                require(eff && qFuzzyCompare(creative_suite::effects::parameterValue(*eff, "global_exp"), 1.2),
+                        "Editing HdrWheelsPage must upsert video.hdr_wheels in ColorWorkspace.");
+            }
+            // RGB Mixer -> video.rgb_mixer (including route swap button)
+            workspace.findChild<QPushButton*>("colorToolButton5")->click();
+            workspace.findChild<QPushButton*>("colorRgbMixerRouteRedGreenButton")->click();
+            {
+                const auto* eff = find_graph_effect("video.rgb_mixer");
+                require(eff && qFuzzyIsNull(creative_suite::effects::parameterValue(*eff, "rr")) &&
+                            qFuzzyCompare(creative_suite::effects::parameterValue(*eff, "rg"), 1.0) &&
+                            qFuzzyCompare(creative_suite::effects::parameterValue(*eff, "gr"), 1.0) &&
+                            qFuzzyIsNull(creative_suite::effects::parameterValue(*eff, "gg")),
+                        "RGB Mixer Red-to-Green route button must swap output weights in video.rgb_mixer.");
+            }
+            // Motion Effects -> video.motion_effects
+            workspace.findChild<QPushButton*>("colorToolButton6")->click();
+            if (auto* mb_box = workspace.findChild<QDoubleSpinBox*>("colorMotionEffectsBlurAmount")) {
+                mb_box->setValue(15.0);
+                const auto* eff = find_graph_effect("video.motion_effects");
+                require(eff && qFuzzyCompare(creative_suite::effects::parameterValue(*eff, "motion_blur"), 15.0),
+                        "Editing MotionEffectsPage must upsert video.motion_effects in ColorWorkspace.");
+            }
         }
         workspace.setActive(false);
         return 0;

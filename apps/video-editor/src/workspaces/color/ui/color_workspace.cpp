@@ -94,6 +94,10 @@ QString labelFor(std::string_view id) {
     if (id == "video.color_key") return QCoreApplication::translate("ColorWorkspace", "Color Key");
     if (id == "video.input_sizing") return QCoreApplication::translate("ColorWorkspace", "Input Sizing");
     if (id == "video.color_slice") return QCoreApplication::translate("ColorWorkspace", "Color Slice");
+    if (id == "video.rgb_mixer") return QCoreApplication::translate("ColorWorkspace", "RGB Mixer");
+    if (id == "video.hdr_wheels") return QCoreApplication::translate("ColorWorkspace", "HDR Color Wheels");
+    if (id == "video.camera_raw") return QCoreApplication::translate("ColorWorkspace", "Camera Raw");
+    if (id == "video.motion_effects") return QCoreApplication::translate("ColorWorkspace", "Motion Effects");
     return QString::fromStdString(std::string(id));
 }
 
@@ -1951,15 +1955,97 @@ ColorWorkspace::ColorWorkspace(QWidget* parent) : QWidget(parent) {
                         page = new QWidget(pages);
                     }
                 }
-                else if (i == 0 || i == 1) {
-                    // These pages are fixed-size forms: scroll them like the
-                    // others so the dock can shrink without clipping controls.
+                else if (i == 0) {
                     auto* scroll = new QScrollArea(pages);
-                    scroll->setObjectName(i == 0 ? "colorCameraRawScroll" : "colorColorMatchScroll");
+                    scroll->setObjectName("colorCameraRawScroll");
                     scroll->setFrameShape(QFrame::NoFrame);
                     scroll->setWidgetResizable(true);
-                    scroll->setWidget(i == 0 ? static_cast<QWidget*>(new CameraRawPage(scroll))
-                                             : static_cast<QWidget*>(new ColorMatchPage(scroll)));
+                    auto* w = new CameraRawPage(scroll);
+                    camera_raw_page_ = w;
+                    w->setEffectChangedHandler([this](const creative_suite::effects::EffectInstance& eff) {
+                        upsertEffectNode(eff);
+                    });
+                    scroll->setWidget(w);
+                    page = scroll;
+                    syncMotionDockPages();
+                }
+                else if (i == 1) {
+                    auto* scroll = new QScrollArea(pages);
+                    scroll->setObjectName("colorColorMatchScroll");
+                    scroll->setFrameShape(QFrame::NoFrame);
+                    scroll->setWidgetResizable(true);
+                    auto* w = new ColorMatchPage(scroll);
+                    color_match_page_ = w;
+                    w->setMatchRequestedHandler([this](const ColorMatchPage::MatchRequest& req) {
+                        auto eff = creative_suite::effects::makeDefaultInstance("video.primary_grade");
+                        auto set = [&](std::string_view key, double v) {
+                            (void)creative_suite::effects::setParameterValue(eff, key, v);
+                        };
+                        const double temp_val = std::clamp((req.color_temp_kelvin - 6500.0) / 80.0, -100.0, 100.0);
+                        set("temperature", temp_val);
+                        auto gamma_for = [](int idx) {
+                            switch (idx) {
+                            case 1: return 2.2;
+                            case 2: return 2.4;
+                            case 3: return 2.6;
+                            case 4: return 2.2;
+                            case 5: return 2.22;
+                            case 6: return 1.0;
+                            default: return 2.2;
+                            }
+                        };
+                        if (req.source_gamma_index > 0 || req.target_gamma_index > 0) {
+                            const double ratio = std::clamp(
+                                gamma_for(req.target_gamma_index) / gamma_for(req.source_gamma_index), 0.25, 4.0);
+                            const double g = std::clamp(ratio * 100.0, 25.0, 400.0);
+                            set("gamma_red", g);
+                            set("gamma_green", g);
+                            set("gamma_blue", g);
+                        }
+                        if (!latest_scope_source_.isNull() &&
+                            latest_scope_source_.width() > 0 && latest_scope_source_.height() > 0) {
+                            const auto img = latest_scope_source_.convertToFormat(QImage::Format_RGB32);
+                            double sr = 0.0, sg = 0.0, sb = 0.0;
+                            double max_luma = 0.01;
+                            int count = 0;
+                            for (int row = 0; row < 4; ++row) {
+                                const int py = std::clamp(
+                                    static_cast<int>(img.height() * (0.2 + row * 0.2)), 0, img.height() - 1);
+                                const auto* line = reinterpret_cast<const QRgb*>(img.constScanLine(py));
+                                for (int col = 0; col < 6; ++col) {
+                                    const int px = std::clamp(
+                                        static_cast<int>(img.width() * (0.2 + col * 0.12)), 0, img.width() - 1);
+                                    const double r = qRed(line[px]) / 255.0;
+                                    const double g = qGreen(line[px]) / 255.0;
+                                    const double b = qBlue(line[px]) / 255.0;
+                                    sr += r; sg += g; sb += b;
+                                    max_luma = std::max(max_luma, 0.2126 * r + 0.7152 * g + 0.0722 * b);
+                                    ++count;
+                                }
+                            }
+                            if (count > 0) {
+                                const double mr = std::max(0.02, sr / count);
+                                const double mg = std::max(0.02, sg / count);
+                                const double mb = std::max(0.02, sb / count);
+                                const double avg = (mr + mg + mb) / 3.0;
+                                double white_scale = 1.0;
+                                if (req.use_white_level && req.white_level > 0.05) {
+                                    white_scale = std::clamp(req.white_level / max_luma, 0.5, 2.0);
+                                }
+                                set("red_gain", std::clamp((avg / mr) * white_scale * 100.0, 20.0, 200.0));
+                                set("green_gain", std::clamp((avg / mg) * white_scale * 100.0, 20.0, 200.0));
+                                set("blue_gain", std::clamp((avg / mb) * white_scale * 100.0, 20.0, 200.0));
+                            }
+                        } else if (req.use_white_level) {
+                            const double gain = std::clamp(req.white_level / 0.9 * 100.0, 20.0, 200.0);
+                            set("red_gain", gain);
+                            set("green_gain", gain);
+                            set("blue_gain", gain);
+                        }
+                        upsertEffectNode(eff);
+                        syncMotionDockPages();
+                    });
+                    scroll->setWidget(w);
                     page = scroll;
                 }
                 else if (i == 2) {
@@ -1968,32 +2054,57 @@ ColorWorkspace::ColorWorkspace(QWidget* parent) : QWidget(parent) {
                     scroll->setObjectName("colorPrimariesBarsScroll");
                     scroll->setFrameShape(QFrame::NoFrame);
                     scroll->setWidgetResizable(true);
-                    scroll->setWidget(new PrimariesBarsPage(scroll));
+                    auto* w = new PrimariesBarsPage(scroll);
+                    primaries_bars_page_ = w;
+                    w->setEffectChangedHandler([this](const creative_suite::effects::EffectInstance& eff) {
+                        upsertEffectNode(eff);
+                    });
+                    w->setAutoBalanceHandler([this] { applyAutoBalance(); });
+                    scroll->setWidget(w);
                     page = scroll;
+                    syncMotionDockPages();
                 }
                 else if (i == 3) {
                     auto* scroll = new QScrollArea(pages);
                     scroll->setObjectName("colorHdrWheelsScroll");
                     scroll->setFrameShape(QFrame::NoFrame);
                     scroll->setWidgetResizable(true);
-                    scroll->setWidget(new HdrWheelsPage(scroll));
+                    auto* w = new HdrWheelsPage(scroll);
+                    hdr_wheels_page_ = w;
+                    w->setEffectChangedHandler([this](const creative_suite::effects::EffectInstance& eff) {
+                        upsertEffectNode(eff);
+                    });
+                    scroll->setWidget(w);
                     page = scroll;
+                    syncMotionDockPages();
                 }
                 else if (i == 4) {
                     auto* scroll = new QScrollArea(pages);
                     scroll->setObjectName("colorRgbMixerScroll");
                     scroll->setFrameShape(QFrame::NoFrame);
                     scroll->setWidgetResizable(true);
-                    scroll->setWidget(new RgbMixerPage(scroll));
+                    auto* w = new RgbMixerPage(scroll);
+                    rgb_mixer_page_ = w;
+                    w->setEffectChangedHandler([this](const creative_suite::effects::EffectInstance& eff) {
+                        upsertEffectNode(eff);
+                    });
+                    scroll->setWidget(w);
                     page = scroll;
+                    syncMotionDockPages();
                 }
                 else if (i == 5) {
                     auto* scroll = new QScrollArea(pages);
                     scroll->setObjectName("colorMotionEffectsScroll");
                     scroll->setFrameShape(QFrame::NoFrame);
                     scroll->setWidgetResizable(true);
-                    scroll->setWidget(new MotionEffectsPage(scroll));
+                    auto* w = new MotionEffectsPage(scroll);
+                    motion_effects_page_ = w;
+                    w->setEffectChangedHandler([this](const creative_suite::effects::EffectInstance& eff) {
+                        upsertEffectNode(eff);
+                    });
+                    scroll->setWidget(w);
                     page = scroll;
+                    syncMotionDockPages();
                 }
                 else page = new QWidget(pages);
                 return page;
@@ -3859,6 +3970,71 @@ void ColorWorkspace::syncSizingDockPages() {
     if (color_slice_page_) {
         if (const auto* eff = find_effect("video.color_slice")) color_slice_page_->setEffect(*eff);
     }
+    syncMotionDockPages();
+}
+
+void ColorWorkspace::syncMotionDockPages() {
+    const auto find_effect = [this](std::string_view id) -> const creative_suite::effects::EffectInstance* {
+        if (selected_node_) {
+            const auto* n = color::findNode(graph_, *selected_node_);
+            if (n && n->type == color::NodeType::Effect && n->effect && n->effect->id == id) {
+                return &(*n->effect);
+            }
+        }
+        for (const auto& n : graph_.nodes) {
+            if (n.type == color::NodeType::Effect && n.effect && n.effect->id == id) {
+                return &(*n.effect);
+            }
+        }
+        return nullptr;
+    };
+    if (camera_raw_page_) {
+        if (const auto* eff = find_effect("video.camera_raw")) camera_raw_page_->setEffect(*eff);
+    }
+    if (primaries_bars_page_) {
+        if (const auto* eff = find_effect("video.primary_grade")) primaries_bars_page_->setEffect(*eff);
+    }
+    if (hdr_wheels_page_) {
+        if (const auto* eff = find_effect("video.hdr_wheels")) hdr_wheels_page_->setEffect(*eff);
+    }
+    if (rgb_mixer_page_) {
+        if (const auto* eff = find_effect("video.rgb_mixer")) rgb_mixer_page_->setEffect(*eff);
+    }
+    if (motion_effects_page_) {
+        if (const auto* eff = find_effect("video.motion_effects")) motion_effects_page_->setEffect(*eff);
+    }
+}
+
+void ColorWorkspace::applyAutoBalance() {
+    if (latest_scope_source_.isNull() ||
+        latest_scope_source_.width() <= 0 || latest_scope_source_.height() <= 0) {
+        return;
+    }
+    const auto img = latest_scope_source_.scaled(
+        std::min(160, latest_scope_source_.width()),
+        std::min(90, latest_scope_source_.height()),
+        Qt::IgnoreAspectRatio, Qt::FastTransformation).convertToFormat(QImage::Format_RGB32);
+    double sr = 0.0, sg = 0.0, sb = 0.0;
+    const int total = img.width() * img.height();
+    if (total <= 0) return;
+    for (int y = 0; y < img.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            sr += qRed(row[x]) / 255.0;
+            sg += qGreen(row[x]) / 255.0;
+            sb += qBlue(row[x]) / 255.0;
+        }
+    }
+    const double mr = std::max(0.02, sr / total);
+    const double mg = std::max(0.02, sg / total);
+    const double mb = std::max(0.02, sb / total);
+    const double avg = (mr + mg + mb) / 3.0;
+    auto eff = creative_suite::effects::makeDefaultInstance("video.primary_grade");
+    (void)creative_suite::effects::setParameterValue(eff, "red_gain", std::clamp((avg / mr) * 100.0, 20.0, 200.0));
+    (void)creative_suite::effects::setParameterValue(eff, "green_gain", std::clamp((avg / mg) * 100.0, 20.0, 200.0));
+    (void)creative_suite::effects::setParameterValue(eff, "blue_gain", std::clamp((avg / mb) * 100.0, 20.0, 200.0));
+    upsertEffectNode(eff);
+    syncMotionDockPages();
 }
 
 void ColorWorkspace::submit(color::Graph graph, std::optional<color::NodeId> selected,

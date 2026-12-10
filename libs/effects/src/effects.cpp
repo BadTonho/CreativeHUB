@@ -1,4 +1,5 @@
 #include <creative_suite/effects/effects.h>
+#include "color_panel_effects.h"
 
 #include <algorithm>
 #include <array>
@@ -128,7 +129,86 @@ constexpr std::array<ParameterDefinition, 41> color_slice_parameters{{
     {"magenta_density", "Magenta Density", -1.0, 1.0, 0.0, 0.01},
     {"magenta_sat", "Magenta Saturation", 0.0, 2.0, 1.0, 0.01}}};
 
-constexpr std::array<Definition, 9> definitions{{
+constexpr std::array<ParameterDefinition, 11> rgb_mixer_parameters{{
+    {"rr", "Red in Red", -2.0, 2.0, 1.0, 0.01},
+    {"rg", "Green in Red", -2.0, 2.0, 0.0, 0.01},
+    {"rb", "Blue in Red", -2.0, 2.0, 0.0, 0.01},
+    {"gr", "Red in Green", -2.0, 2.0, 0.0, 0.01},
+    {"gg", "Green in Green", -2.0, 2.0, 1.0, 0.01},
+    {"gb", "Blue in Green", -2.0, 2.0, 0.0, 0.01},
+    {"br", "Red in Blue", -2.0, 2.0, 0.0, 0.01},
+    {"bg", "Green in Blue", -2.0, 2.0, 0.0, 0.01},
+    {"bb", "Blue in Blue", -2.0, 2.0, 1.0, 0.01},
+    {"monochrome", "Monochrome", 0.0, 1.0, 0.0, 1.0},
+    {"preserve_luminance", "Preserve Luminance", 0.0, 1.0, 1.0, 1.0}}};
+
+constexpr std::array<ParameterDefinition, 26> hdr_wheels_parameters{{
+    {"dark_x", "Dark X", -1.0, 1.0, 0.0, 0.01},
+    {"dark_y", "Dark Y", -1.0, 1.0, 0.0, 0.01},
+    {"dark_exp", "Dark Exposure", -4.0, 4.0, 0.0, 0.01},
+    {"dark_sat", "Dark Saturation", 0.0, 3.0, 1.0, 0.01},
+    {"dark_range", "Dark Range", -6.0, 6.0, -1.5, 0.01},
+    {"shadow_x", "Shadow X", -1.0, 1.0, 0.0, 0.01},
+    {"shadow_y", "Shadow Y", -1.0, 1.0, 0.0, 0.01},
+    {"shadow_exp", "Shadow Exposure", -4.0, 4.0, 0.0, 0.01},
+    {"shadow_sat", "Shadow Saturation", 0.0, 3.0, 1.0, 0.01},
+    {"shadow_range", "Shadow Range", -6.0, 6.0, 1.0, 0.01},
+    {"light_x", "Light X", -1.0, 1.0, 0.0, 0.01},
+    {"light_y", "Light Y", -1.0, 1.0, 0.0, 0.01},
+    {"light_exp", "Light Exposure", -4.0, 4.0, 0.0, 0.01},
+    {"light_sat", "Light Saturation", 0.0, 3.0, 1.0, 0.01},
+    {"light_range", "Light Range", -6.0, 6.0, -1.0, 0.01},
+    {"global_x", "Global X", -1.0, 1.0, 0.0, 0.01},
+    {"global_y", "Global Y", -1.0, 1.0, 0.0, 0.01},
+    {"global_exp", "Global Exposure", -4.0, 4.0, 0.0, 0.01},
+    {"global_sat", "Global Saturation", 0.0, 3.0, 1.0, 0.01},
+    {"temp", "Temperature", -100.0, 100.0, 0.0, 0.1},
+    {"tint", "Tint", -100.0, 100.0, 0.0, 0.1},
+    {"hue", "Hue", -180.0, 180.0, 0.0, 0.1},
+    {"contrast", "Contrast", 0.0, 2.0, 1.0, 0.01},
+    {"pivot", "Pivot", -1.0, 1.0, 0.0, 0.01},
+    {"midtone_detail", "Midtone Detail", -100.0, 100.0, 0.0, 0.1},
+    {"black_offset", "Black Offset", -1.0, 1.0, 0.0, 0.01}}};
+
+constexpr std::array<ParameterDefinition, 19> camera_raw_parameters{{
+    {"decode_quality", "Decode Quality", 0.0, 4.0, 0.0, 1.0},
+    {"decode_using", "Decode Using", 0.0, 1.0, 0.0, 1.0},
+    {"lift", "Lift", -100.0, 100.0, 0.0, 0.01},
+    {"gain", "Gain", -100.0, 100.0, 0.0, 0.01},
+    {"contrast", "Contrast", -100.0, 100.0, 0.0, 0.01},
+    {"monochrome", "Decode as Monochrome", 0.0, 1.0, 0.0, 1.0},
+    {"log_profile", "Decode as Log Profile", 0.0, 1.0, 0.0, 1.0},
+    {"color_temp", "Color Temp", 1000.0, 20000.0, 2000.0, 1.0},
+    {"tint", "Tint", -100.0, 100.0, 0.0, 0.01},
+    {"exposure", "Exposure", 0.0, 10000.0, 160.0, 1.0},
+    {"sharpness", "Sharpness", 0.0, 100.0, 10.0, 0.1},
+    {"highlights", "Highlights", -100.0, 100.0, 0.0, 0.01},
+    {"finetune_r", "Finetune Red", 0.0, 200.0, 100.0, 0.1},
+    {"finetune_g", "Finetune Green", 0.0, 200.0, 100.0, 0.1},
+    {"finetune_b", "Finetune Blue", 0.0, 200.0, 50.0, 0.1},
+    {"shadows", "Shadows", -100.0, 100.0, 0.0, 0.01},
+    {"color_boost", "Color Boost", -100.0, 100.0, 0.0, 0.01},
+    {"saturation", "Saturation", -100.0, 100.0, 0.0, 0.01},
+    {"midtone_detail", "Midtone Detail", -100.0, 100.0, 0.0, 0.01}}};
+
+constexpr std::array<ParameterDefinition, 15> motion_effects_parameters{{
+    {"temporal_frames", "Temporal Frames", 0.0, 3.0, 0.0, 1.0},
+    {"temporal_est", "Temporal Motion Est", 0.0, 1.0, 0.0, 1.0},
+    {"temporal_range", "Temporal Motion Range", 0.0, 2.0, 1.0, 1.0},
+    {"temporal_luma", "Temporal Luma", 0.0, 100.0, 0.0, 0.1},
+    {"temporal_chroma", "Temporal Chroma", 0.0, 100.0, 0.0, 0.1},
+    {"temporal_motion", "Temporal Motion", 0.0, 100.0, 50.0, 0.1},
+    {"temporal_blend", "Temporal Blend", 0.0, 1.0, 0.0, 0.01},
+    {"spatial_mode", "Spatial Mode", 0.0, 1.0, 0.0, 1.0},
+    {"spatial_radius", "Spatial Radius", 0.0, 2.0, 0.0, 1.0},
+    {"spatial_luma", "Spatial Luma", 0.0, 100.0, 0.0, 0.1},
+    {"spatial_chroma", "Spatial Chroma", 0.0, 100.0, 0.0, 0.1},
+    {"spatial_blend", "Spatial Blend", 0.0, 1.0, 0.0, 0.01},
+    {"motion_blur_est", "Motion Blur Est", 0.0, 1.0, 0.0, 1.0},
+    {"motion_blur_range", "Motion Blur Range", 0.0, 2.0, 1.0, 1.0},
+    {"motion_blur", "Motion Blur", 0.0, 100.0, 0.0, 0.1}}};
+
+constexpr std::array<Definition, 13> definitions{{
     {"video.grayscale", "Grayscale", "video", grayscale_parameters},
     {"video.brightness", "Brightness", "video", brightness_parameters},
     {"video.contrast", "Contrast", "video", contrast_parameters},
@@ -138,6 +218,10 @@ constexpr std::array<Definition, 9> definitions{{
     {"video.color_key", "Color Key", "video", color_key_parameters},
     {"video.input_sizing", "Input Sizing", "video", input_sizing_parameters},
     {"video.color_slice", "Color Slice", "video", color_slice_parameters},
+    {"video.rgb_mixer", "RGB Mixer", "video", rgb_mixer_parameters},
+    {"video.hdr_wheels", "HDR Color Wheels", "video", hdr_wheels_parameters},
+    {"video.camera_raw", "Camera Raw", "video", camera_raw_parameters},
+    {"video.motion_effects", "Motion Effects", "video", motion_effects_parameters},
 }};
 
 const ParameterDefinition* findParameter(
@@ -689,6 +773,10 @@ bool applyStack(
         if (id == "video.color_key") { applyColorKeyEffect(frame, effect); continue; }
         if (id == "video.input_sizing") { applyInputSizingEffect(frame, effect); continue; }
         if (id == "video.color_slice") { applyColorSliceEffect(frame, effect); continue; }
+        if (id == "video.rgb_mixer") { detail::applyRgbMixerEffect(frame, effect); continue; }
+        if (id == "video.hdr_wheels") { detail::applyHdrWheelsEffect(frame, effect); continue; }
+        if (id == "video.camera_raw") { detail::applyCameraRawEffect(frame, effect); continue; }
+        if (id == "video.motion_effects") { detail::applyMotionEffectsEffect(frame, effect); continue; }
         const auto primary_grade = id == "video.primary_grade"
             ? primaryGradeParameters(effect) : ColorAdjustmentParameters{};
         for (int y = 0; y < frame.height; ++y) {

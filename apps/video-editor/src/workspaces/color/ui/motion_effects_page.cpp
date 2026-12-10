@@ -12,6 +12,8 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
+#include <cmath>
+
 namespace ui {
 namespace {
 
@@ -260,16 +262,102 @@ MotionEffectsPage::MotionEffectsPage(QWidget* parent) : QWidget(parent) {
     connect(findChild<QComboBox*>("colorMotionEffectsTemporalFrames"),
         qOverload<int>(&QComboBox::currentIndexChanged), this,
         [this](int) { updateTemporalControlsEnabled(); });
+    for (auto* box : findChildren<QDoubleSpinBox*>()) {
+        connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) {
+            if (!updating_) emitEffect();
+        });
+    }
+    for (auto* combo : findChildren<QComboBox*>()) {
+        connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+            if (!updating_) emitEffect();
+        });
+    }
     updateTemporalControlsEnabled();
 }
 
+void MotionEffectsPage::setEffectChangedHandler(
+    std::function<void(const creative_suite::effects::EffectInstance&)> on_changed) {
+    on_changed_ = std::move(on_changed);
+}
+
+void MotionEffectsPage::setEffect(const creative_suite::effects::EffectInstance& effect) {
+    if (effect.id != "video.motion_effects") return;
+    updating_ = true;
+    auto set_spin = [this](const char* name, double value) {
+        if (auto* box = findChild<QDoubleSpinBox*>(QLatin1String(name))) {
+            const QSignalBlocker blocker(box);
+            box->setValue(value);
+        }
+    };
+    auto set_combo = [this](const char* name, int idx) {
+        if (auto* combo = findChild<QComboBox*>(QLatin1String(name))) {
+            const QSignalBlocker blocker(combo);
+            combo->setCurrentIndex(idx);
+        }
+    };
+    using creative_suite::effects::parameterValue;
+    set_combo("colorMotionEffectsTemporalFrames", static_cast<int>(std::lround(parameterValue(effect, "temporal_frames"))));
+    set_combo("colorMotionEffectsTemporalEstType", static_cast<int>(std::lround(parameterValue(effect, "temporal_est"))));
+    set_combo("colorMotionEffectsTemporalRange", static_cast<int>(std::lround(parameterValue(effect, "temporal_range"))));
+    set_spin("colorMotionEffectsTemporalLuma", parameterValue(effect, "temporal_luma"));
+    set_spin("colorMotionEffectsTemporalChroma", parameterValue(effect, "temporal_chroma"));
+    set_spin("colorMotionEffectsTemporalMotion", parameterValue(effect, "temporal_motion"));
+    set_spin("colorMotionEffectsTemporalBlend", parameterValue(effect, "temporal_blend"));
+    set_combo("colorMotionEffectsSpatialMode", static_cast<int>(std::lround(parameterValue(effect, "spatial_mode"))));
+    set_combo("colorMotionEffectsSpatialRadius", static_cast<int>(std::lround(parameterValue(effect, "spatial_radius"))));
+    set_spin("colorMotionEffectsSpatialLuma", parameterValue(effect, "spatial_luma"));
+    set_spin("colorMotionEffectsSpatialChroma", parameterValue(effect, "spatial_chroma"));
+    set_spin("colorMotionEffectsSpatialBlend", parameterValue(effect, "spatial_blend"));
+    set_combo("colorMotionEffectsBlurEstType", static_cast<int>(std::lround(parameterValue(effect, "motion_blur_est"))));
+    set_combo("colorMotionEffectsBlurRange", static_cast<int>(std::lround(parameterValue(effect, "motion_blur_range"))));
+    set_spin("colorMotionEffectsBlurAmount", parameterValue(effect, "motion_blur"));
+    updateTemporalControlsEnabled();
+    updating_ = false;
+}
+
+void MotionEffectsPage::emitEffect() {
+    if (!on_changed_) return;
+    auto val = [this](const char* name, double fallback) {
+        if (auto* box = findChild<QDoubleSpinBox*>(QLatin1String(name))) return box->value();
+        return fallback;
+    };
+    auto idx = [this](const char* name, double fallback = 0.0) {
+        if (auto* combo = findChild<QComboBox*>(QLatin1String(name))) return static_cast<double>(combo->currentIndex());
+        return fallback;
+    };
+    auto eff = creative_suite::effects::makeDefaultInstance("video.motion_effects");
+    auto set = [&](std::string_view key, double v) {
+        (void)creative_suite::effects::setParameterValue(eff, key, v);
+    };
+    set("temporal_frames", idx("colorMotionEffectsTemporalFrames"));
+    set("temporal_est", idx("colorMotionEffectsTemporalEstType"));
+    set("temporal_range", idx("colorMotionEffectsTemporalRange", 1.0));
+    set("temporal_luma", val("colorMotionEffectsTemporalLuma", 0.0));
+    set("temporal_chroma", val("colorMotionEffectsTemporalChroma", 0.0));
+    set("temporal_motion", val("colorMotionEffectsTemporalMotion", 50.0));
+    set("temporal_blend", val("colorMotionEffectsTemporalBlend", 0.0));
+    set("spatial_mode", idx("colorMotionEffectsSpatialMode"));
+    set("spatial_radius", idx("colorMotionEffectsSpatialRadius"));
+    set("spatial_luma", val("colorMotionEffectsSpatialLuma", 0.0));
+    set("spatial_chroma", val("colorMotionEffectsSpatialChroma", 0.0));
+    set("spatial_blend", val("colorMotionEffectsSpatialBlend", 0.0));
+    set("motion_blur_est", idx("colorMotionEffectsBlurEstType"));
+    set("motion_blur_range", idx("colorMotionEffectsBlurRange", 1.0));
+    set("motion_blur", val("colorMotionEffectsBlurAmount", 0.0));
+    on_changed_(eff);
+}
+
 void MotionEffectsPage::restoreDefaults() {
+    updating_ = true;
     for (auto* box : findChildren<QDoubleSpinBox*>())
         box->setValue(box->property("defaultValue").toDouble());
     for (auto* combo : findChildren<QComboBox*>())
         combo->setCurrentIndex(combo->property("defaultIndex").toInt());
     for (auto* button : findChildren<QPushButton*>(QRegularExpression(QStringLiteral("Link$"))))
         button->setChecked(true);
+    updateTemporalControlsEnabled();
+    updating_ = false;
+    emitEffect();
 }
 
 void MotionEffectsPage::updateTemporalControlsEnabled() {
